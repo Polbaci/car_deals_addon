@@ -11,4 +11,4 @@ Acest repository este un repository de add-on-uri pentru Home Assistant și con�
 
 Add-on-ul expune panoul **Oferte mașini** prin Ingress și senzorul `sensor.car_deals_count`.
 
-Pentru opțiuni și utilizare, vezi [car_deals/README.md](car_deals/README.md).
+Pentru opțiuni și utilizare, vezi [ADDON.md](ADDON.md).

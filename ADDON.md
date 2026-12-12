@@ -48,7 +48,6 @@ ca să se poată ajusta parserul.
 ## Dezvoltare
 
 ```
-cd car_deals
 python3 -m unittest discover -s tests -t .
 ```
 Doar biblioteca standard Python, fără dependențe externe.
