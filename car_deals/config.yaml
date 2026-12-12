@@ -2,7 +2,7 @@ name: Car Deals (masini electrice)
 version: "0.1.0"
 slug: car_deals
 description: Cauta anunturi de masini electrice pe site-urile alese de tine si iti trimite zilnic un raport cu ofertele bune
-url: https://github.com/Polbaci/fulfilo-ha
+url: https://github.com/Polbaci/car_deals_addon
 arch:
   - aarch64
   - amd64
