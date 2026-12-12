@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oferte masini</title>
+<style>
+  :root { --bg:#fff; --fg:#1b1f23; --muted:#667; --line:#e3e6ea; --accent:#0b7a4b; --warn:#b26a00; --card:#f6f8fa; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --fg:#e6e8eb; --muted:#9aa3ad; --line:#2a2f36; --accent:#4cc38a; --warn:#e0a040; --card:#1a1e24; }
+  }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button.alt { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text] { flex:1; min-width:220px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  .deal { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:12px; margin:10px 0; }
+  .deal a { color:var(--fg); font-weight:600; text-decoration:none; }
+  .deal a:hover { text-decoration:underline; }
+  .price { color:var(--accent); font-weight:700; }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); margin-right:6px; }
+  .tag.new { color:var(--accent); border-color:var(--accent); }
+  .flags { color:var(--warn); font-size:13px; margin-top:4px; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; font-size:12px; }
+  details { margin-top:16px; }
+</style>
+</head>
+<body>
+<h1>Oferte masini electrice</h1>
+<div class="muted" id="sub">Se incarca...</div>
+<div class="bar">
+  <button id="run">Cauta acum</button>
+  <button class="alt" id="reload">Reimprospateaza</button>
+</div>
+<div id="deals"></div>
+<div id="stats" class="muted"></div>
+
+<details>
+  <summary>Testeaza un link de cautare</summary>
+  <p class="muted">Lipeste linkul unei cautari (cu filtrele aplicate pe site) ca sa vezi ce anunturi poate citi add-on-ul.</p>
+  <div class="bar"><input type="text" id="dbg-url" placeholder="https://www.autovit.ro/autoturisme?..."><button id="dbg">Testeaza</button></div>
+  <pre id="dbg-out" hidden></pre>
+</details>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => n == null ? "?" : Math.round(n).toLocaleString("ro-RO");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function dealHtml(d, i) {
+  const bits = [];
+  if (d.year) bits.push(d.year);
+  if (d.km != null) bits.push(fmt(d.km) + " km");
+  if (d.range_km) bits.push("~" + d.range_km + " km autonomie" + (d.range_source === "anunt" ? "" : "*"));
+  if (d.age_days != null) bits.push("anunt de " + String(d.age_days).replace(".", ",") + " zile");
+  if (d.location) bits.push(esc(d.location));
+  const tags = [];
+  if (d.is_new) tags.push('<span class="tag new">nou</span>');
+  if (d.below_market_pct > 0) tags.push('<span class="tag">' + Math.round(d.below_market_pct) + '% sub piata</span>');
+  if (d.price_drop) tags.push('<span class="tag">pret scazut cu ' + fmt(d.price_drop) + '</span>');
+  tags.push('<span class="tag">' + esc(d.site) + '</span>');
+  return '<div class="deal"><div>' + tags.join("") + '</div>' +
+    '<div><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + (i + 1) + '. ' + esc(d.title) + '</a></div>' +
+    '<div><span class="price">' + fmt(d.price_eur) + ' €</span> · ' + bits.join(" · ") + '</div>' +
+    (d.flags && d.flags.length ? '<div class="flags">' + d.flags.map(esc).join(" · ") + '</div>' : "") + '</div>';
+}
+
+async function load() {
+  const r = await (await fetch("api/results")).json();
+  const c = r.config, run = r.run;
+  $("sub").textContent = "Pana la " + fmt(c.max_price_eur) + " €, autonomie peste " + c.min_range_km + " km, din " + c.min_year +
+    ", anunturi de max " + c.max_listing_age_days + " zile. Ruleaza la " + c.run_times.join(", ") + ".";
+  $("run").disabled = r.running;
+  $("run").textContent = r.running ? "Se cauta..." : "Cauta acum";
+  if (!run) { $("deals").innerHTML = '<p class="muted">Nicio rulare inca. Apasa „Cauta acum”.</p>'; $("stats").textContent = ""; return; }
+  $("deals").innerHTML = run.deals.length ? run.deals.map(dealHtml).join("") : '<p>Nicio oferta care sa respecte filtrele la ultima rulare.</p>';
+  const when = new Date(run.iso).toLocaleString("ro-RO");
+  const errs = run.searches.filter(s => s.error).map(s => s.name + ": " + s.error);
+  const rej = Object.entries(run.rejected || {}).map(([k, v]) => v + "× " + k).join("; ");
+  $("stats").innerHTML = "Ultima rulare: " + when + " · " + run.total_parsed + " anunturi citite, " + run.passed + " oferte (" + run.new + " noi)." +
+    (rej ? "<br>Respinse: " + esc(rej) : "") + (errs.length ? '<br><span class="flags">' + errs.map(esc).join("<br>") + "</span>" : "") +
+    (r.error ? '<br><span class="flags">Eroare: ' + esc(r.error) + "</span>" : "") +
+    (run.deals.some(d => d.range_source && d.range_source !== "anunt") ? "<br>* autonomie estimata din model, nu din anunt." : "");
+}
+
+$("reload").onclick = load;
+$("run").onclick = async () => {
+  $("run").disabled = true; $("run").textContent = "Se cauta...";
+  await fetch("api/run", { method: "POST" });
+  const t = setInterval(async () => { const r = await (await fetch("api/results")).json(); if (!r.running) { clearInterval(t); load(); } }, 3000);
+};
+$("dbg").onclick = async () => {
+  const out = $("dbg-out"); out.hidden = false; out.textContent = "Se descarca...";
+  const r = await fetch("api/debug", { method: "POST", body: JSON.stringify({ url: $("dbg-url").value }) });
+  out.textContent = JSON.stringify(await r.json(), null, 2);
+};
+load();
+</script>
+</body>
+</html>

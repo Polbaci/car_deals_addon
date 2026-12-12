@@ -1,0 +1,71 @@
+name: Car Deals (masini electrice)
+version: "0.1.0"
+slug: car_deals
+description: Cauta anunturi de masini electrice pe site-urile alese de tine si iti trimite zilnic un raport cu ofertele bune
+url: https://github.com/Polbaci/fulfilo-ha
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:car-electric
+panel_title: Oferte masini
+options:
+  run_times:
+    - "08:00"
+  run_on_start: false
+  searches:
+    - name: "Autovit electrice"
+      url: "https://www.autovit.ro/autoturisme?search%5Bfilter_enum_fuel_type%5D%5B0%5D=electric&search%5Bfilter_float_price%3Ato%5D=20000&search%5Bfilter_float_year%3Afrom%5D=2024&search%5Border%5D=created_at_first%3Adesc"
+  max_price_eur: 20000
+  min_range_km: 300
+  min_year: 2024
+  max_listing_age_days: 4
+  max_km: 0
+  include_unknown_range: true
+  max_pages_per_search: 3
+  include_keywords: []
+  exclude_keywords:
+    - avariat
+    - lovit
+    - accidentat
+    - fara permis
+    - "fără permis"
+    - "16 ani"
+    - dezmembrez
+    - piese
+  ron_per_eur: 5.0
+  range_overrides: []
+  notify_service: ""
+  notify_when_empty: false
+  top_n_in_notification: 5
+  log_level: info
+schema:
+  run_times:
+    - match(^([01]?\d|2[0-3]):[0-5]\d$)
+  run_on_start: bool
+  searches:
+    - name: str
+      url: str
+  max_price_eur: int(1000,200000)
+  min_range_km: int(0,1000)
+  min_year: int(2000,2100)
+  max_listing_age_days: float(0.1,365)
+  max_km: int(0,500000)
+  include_unknown_range: bool
+  max_pages_per_search: int(1,10)
+  include_keywords:
+    - str
+  exclude_keywords:
+    - str
+  ron_per_eur: float(1,20)
+  range_overrides:
+    - str
+  notify_service: str?
+  notify_when_empty: bool
+  top_n_in_notification: int(1,20)
+  log_level: list(debug|info|warning|error)
