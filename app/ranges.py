@@ -1,8 +1,8 @@
-"""Autonomie: o citim din anunt daca e scrisa, altfel o estimam din modelul masinii.
+"""Autonomie: o citim din anunt daca e scrisa, altfel o estimam din modelul vehiculului.
 
-Tabelul contine autonomia WLTP *minima intalnita des* pentru model (varianta cu bateria mica), ca sa nu
+Tabelele contin autonomia WLTP *minima intalnita des* pentru model (varianta cu bateria mica), ca sa nu
 promita mai mult decat poate fi reala. Valorile sunt orientative: verifica mereu in anunt/fisa tehnica.
-Le poti suprascrie din optiunea `range_overrides` (ex: "mg4=350").
+Le poti suprascrie din optiunea `range_overrides` (ex: "mg4=350", "niu=70").
 """
 from __future__ import annotations
 
@@ -29,11 +29,25 @@ RANGE_TABLE: dict[str, int] = {
     "leapmotor t03": 265, "mx 30": 200, "e up": 250,
 }
 
+# Scutere/motorete electrice: autonomie prudenta pentru varianta de baza (de obicei o singura baterie).
+SCOOTER_TABLE: dict[str, int] = {
+    "niu nqi": 60, "niu mqi": 45, "niu uqi": 40, "niu": 55,
+    "yadea": 55, "super soco cux": 60, "super soco cpx": 80, "super soco": 60,
+    "segway e110": 55, "segway e125": 65, "segway": 50,
+    "horwin ek3": 100, "horwin": 70, "askoll": 60, "silence s01": 100, "silence": 100,
+    "gogoro": 85, "vespa elettrica": 70, "bmw ce 04": 130, "ce 04": 130, "ce 02": 90,
+    "zero sr": 150, "zero s": 150, "zero ds": 150, "kymco ionex": 60, "kymco": 55,
+    "govecs": 60, "unu": 50, "sunra": 55, "rieju": 60, "honda em1": 40, "peugeot e ludix": 60,
+    "e ludix": 60, "e vivacity": 60, "emco": 45,
+}
+
 _RANGE_PATTERNS = [
-    re.compile(r"autonomie[^0-9]{0,25}(\d{3})\s*km", re.I),
-    re.compile(r"(\d{3})\s*km\s*(?:\(?wltp|autonomie)", re.I),
-    re.compile(r"wltp[^0-9]{0,15}(\d{3})\s*km", re.I),
+    re.compile(r"autonomi[ea][^0-9]{0,25}(?<![\d.,])(\d{2,3})\s*km", re.I),
+    re.compile(r"(?<![\d.,])(\d{2,3})\s*km\s*(?:\(?wltp|autonomi)", re.I),
+    re.compile(r"wltp[^0-9]{0,15}(?<![\d.,])(\d{2,3})\s*km", re.I),
+    re.compile(r"range[^0-9]{0,15}(?<![\d.,])(\d{2,3})\s*km", re.I),
 ]
+_BOUNDS = {"car": (100, 1000), "scooter": (20, 400)}
 
 
 def _norm(text: str) -> str:
@@ -43,20 +57,29 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", t)
 
 
-def parse_range(text: str) -> int | None:
+def parse_range(text: str, kind: str = "car") -> int | None:
+    lo, hi = _BOUNDS.get(kind, _BOUNDS["car"])
     for pat in _RANGE_PATTERNS:
-        m = pat.search(text)
-        if m and 100 <= int(m.group(1)) <= 1000:
-            return int(m.group(1))
+        for m in pat.finditer(text):
+            if lo <= int(m.group(1)) <= hi:
+                return int(m.group(1))
     return None
 
 
-def _find(title: str, overrides: dict[str, int] | None = None) -> tuple[str, int] | None:
+def _tables(kind: str | None) -> list[dict[str, int]]:
+    if kind == "scooter":
+        return [SCOOTER_TABLE]
+    if kind == "car":
+        return [RANGE_TABLE]
+    return [RANGE_TABLE, SCOOTER_TABLE]
+
+
+def _find(title: str, overrides: dict[str, int] | None = None, kind: str | None = "car") -> tuple[str, int] | None:
     t = _norm(title)
     tables = []
     if overrides:
         tables.append({_norm(k): v for k, v in overrides.items()})
-    tables.append(RANGE_TABLE)
+    tables.extend(_tables(kind))
     for table in tables:
         for key in sorted(table, key=len, reverse=True):
             if re.search(rf"(?<![a-z0-9]){re.escape(_norm(key))}(?![a-z0-9])", t):
@@ -64,22 +87,22 @@ def _find(title: str, overrides: dict[str, int] | None = None) -> tuple[str, int
     return None
 
 
-def lookup_range(title: str, overrides: dict[str, int] | None = None) -> int | None:
-    found = _find(title, overrides)
+def lookup_range(title: str, overrides: dict[str, int] | None = None, kind: str = "car") -> int | None:
+    found = _find(title, overrides, kind)
     return found[1] if found else None
 
 
 def model_name(title: str) -> str | None:
-    """Modelul recunoscut din titlu (ex: 'mg4', 'tesla model 3'), fara spatii; None daca nu e in tabel."""
-    found = _find(title)
+    """Modelul recunoscut din titlu (ex: 'mg4', 'tesla model 3'), fara spatii; None daca nu e in tabele."""
+    found = _find(title, None, None)
     return found[0].replace(" ", "") if found else None
 
 
-def resolve_range(title: str, text: str, overrides: dict[str, int] | None = None) -> tuple[int | None, str]:
-    km = parse_range(text)
+def resolve_range(title: str, text: str, overrides: dict[str, int] | None = None, kind: str = "car") -> tuple[int | None, str]:
+    km = parse_range(text, kind)
     if km:
         return km, "anunt"
-    km = lookup_range(title, overrides)
+    km = lookup_range(title, overrides, kind)
     if km:
         return km, "estimare model"
     return None, ""

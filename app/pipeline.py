@@ -21,6 +21,8 @@ SENSOR = "sensor.car_deals_count"
 def _deal(lst: Listing, ev: dict, first_seen: float, prev_price: float | None, is_new: bool, search: str) -> dict:
     drop = prev_price - lst.price if prev_price and prev_price > lst.price else 0
     return {
+        "key": lst.key,
+        "kind": lst.kind,
         "title": lst.title,
         "url": lst.url,
         "site": lst.site,
@@ -57,10 +59,12 @@ def run_all(cfg: Settings, store: Store, fetch_fn=fetch.get, now: datetime | Non
                 info["error"] = str(err)
                 log.warning("%s: %s", s.name, err)
                 break
-            items, diag = parse_listings(html, url)
+            items, diag = parse_listings(html, url, now)
             info["pages"] += 1
+            info["mode"] = diag.get("mode", "")
             fresh = [i for i in items if i.key not in seen]
             for i in fresh:
+                i.kind = s.kind
                 seen[i.key] = (i, s.name)
             info["parsed"] += len(fresh)
             if not fresh:  # pagina goala sau doar repetitii -> ne oprim
@@ -115,12 +119,19 @@ def format_deal(d: dict) -> str:
         extra.append(f"{d['below_market_pct']:.0f}% sub piata")
     if d.get("price_drop"):
         extra.append(f"pret scazut cu {d['price_drop']:.0f}")
-    return f"{d['title']} - " + " · ".join(parts) + (f" ({', '.join(extra)})" if extra else "")
+    prefix = "[scuter] " if d.get("kind") == "scooter" else ""
+    return f"{prefix}{d['title']} - " + " · ".join(parts) + (f" ({', '.join(extra)})" if extra else "")
 
 
-def build_message(run: dict, top_n: int) -> tuple[str, str]:
+def build_message(run: dict, top_n: int, only_new: bool = False) -> tuple[str, str]:
     deals = run["deals"]
-    title = f"Masini electrice: {run['passed']} oferte" + (f" ({run['new']} noi)" if run["new"] else "")
+    kinds = {d.get("kind", "car") for d in deals}
+    what = "Scutere electrice" if kinds == {"scooter"} else "Masini electrice" if kinds <= {"car"} else "Vehicule electrice"
+    if only_new:
+        n = len(deals)
+        title = f"{what}: {n} " + ("oferta noua" if n == 1 else "oferte noi")
+    else:
+        title = f"{what}: {run['passed']} oferte" + (f" ({run['new']} noi)" if run["new"] else "")
     if not deals:
         return title, "Nicio oferta care sa respecte filtrele."
     lines = [f"{i}. {format_deal(d)}" for i, d in enumerate(deals[:top_n], 1)]
@@ -163,7 +174,7 @@ class Runner:
 
     def publish(self, run: dict, notify: bool = True) -> None:
         top = [
-            {k: d.get(k) for k in ("title", "url", "site", "price_eur", "year", "km", "range_km", "age_days", "is_new", "below_market_pct")}
+            {k: d.get(k) for k in ("title", "url", "site", "kind", "price_eur", "year", "km", "range_km", "age_days", "is_new", "below_market_pct")}
             for d in run["deals"][:10]
         ]
         ha.set_state(
@@ -179,6 +190,26 @@ class Runner:
             },
         )
         ha.fire_event("car_deals_report", {"count": run["passed"], "new": run["new"], "deals": top[:5]})
-        if notify and self.cfg.notify_service and (run["deals"] or self.cfg.notify_when_empty):
-            title, message = build_message(run, self.cfg.top_n_in_notification)
-            ha.notify(self.cfg.notify_service, title, message, url=run["deals"][0]["url"] if run["deals"] else None)
+        if notify and self.cfg.notify_service:
+            self._notify(run)
+
+    def _notify(self, run: dict) -> None:
+        cfg = self.cfg
+        deals = run["deals"]
+        if cfg.notify_only_new:
+            pairs = [(d["key"], d["price"]) for d in deals if d.get("key")]
+            fresh = self.store.unnotified(pairs)
+            items = [d for d in deals if d.get("key") in fresh]
+            if not items:  # nimic nou de la ultima notificare: nu deranjam
+                return
+            title, message = build_message({**run, "deals": items}, cfg.top_n_in_notification, only_new=True)
+        else:
+            if not deals and not cfg.notify_when_empty:
+                return
+            items = deals
+            title, message = build_message(run, cfg.top_n_in_notification)
+        ok = ha.notify(cfg.notify_service, title, message, url=items[0]["url"] if items else None, tag="car_deals")
+        if ok and cfg.notify_only_new:  # marcam doar daca s-a trimis; altfel le reincercam la rularea urmatoare
+            self.store.mark_notified([(d["key"], d["price"]) for d in items if d.get("key")])
+        elif not ok:
+            log.warning("Notificarea catre %s nu a putut fi trimisa", cfg.notify_service)

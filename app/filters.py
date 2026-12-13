@@ -1,4 +1,5 @@
-"""Filtre (pret, an, kilometraj, autonomie, vechimea anuntului, cuvinte cheie) si scor de oferta."""
+"""Filtre (pret, an, kilometraj, autonomie, vechimea anuntului, marci, cuvinte cheie) si scor de oferta.
+Filtrele se iau din profilul vehiculului (`car` sau `scooter`), dupa `Listing.kind`."""
 from __future__ import annotations
 
 import re
@@ -6,10 +7,21 @@ import statistics
 from datetime import datetime, timezone
 
 from .config import Settings
-from .ranges import model_name, resolve_range
+from .ranges import _norm, model_name, resolve_range
 from .sites import Listing
 
-_NON_ELECTRIC = re.compile(r"\b(diesel|benzin[aă]?|hybrid|hibrid|mhev|phev|gpl)\b", re.I)
+_NON_ELECTRIC = re.compile(r"\b(diesel|benzin[aă]?|hybrid|hibrid|mhev|phev|gpl|termic)\b", re.I)
+_BRAND_ALIASES = {"volkswagen": ("vw",), "vw": ("volkswagen",), "mercedes": ("mercedes benz",)}
+
+
+def matches_brand(title: str, brands: list[str]) -> bool:
+    """Marca trebuie sa apara la inceputul unui cuvant din titlu (deci 'mg' prinde si 'MG4', 'vw' prinde 'VW ID.4')."""
+    t = _norm(title)
+    for b in brands:
+        for name in (b, *_BRAND_ALIASES.get(b, ())):
+            if re.search(rf"(?<![a-z0-9]){re.escape(_norm(name))}", t):
+                return True
+    return False
 
 
 def to_eur(price: float, currency: str, ron_per_eur: float) -> float:
@@ -36,23 +48,27 @@ def effective_age_days(lst: Listing, first_seen_ts: float | None, now: datetime)
 def evaluate(lst: Listing, cfg: Settings, first_seen_ts: float | None, now: datetime | None = None) -> dict:
     """Intoarce {'ok': bool, 'reasons': [...], 'flags': [...], 'age_days': float|None, 'age_source': str}."""
     now = now or datetime.now(timezone.utc)
+    p = cfg.profile_for(lst.kind)
     reasons: list[str] = []
     flags: list[str] = []
 
     lst.price_eur = round(to_eur(lst.price, lst.currency, cfg.ron_per_eur), 0)
-    lst.range_km, lst.range_source = resolve_range(lst.title, lst.text, cfg.range_overrides)
+    lst.range_km, lst.range_source = resolve_range(lst.title, lst.text, cfg.range_overrides, lst.kind)
 
-    if lst.price_eur > cfg.max_price_eur:
+    if lst.price_eur > p.max_price_eur:
         reasons.append(f"pret {lst.price_eur:.0f} EUR peste buget")
+
+    if p.brands and not matches_brand(lst.title, p.brands):
+        reasons.append("marca nu e in lista ta")
 
     if lst.year is None:
         flags.append("an necunoscut")
-    elif lst.year < cfg.min_year:
-        reasons.append(f"an {lst.year} < {cfg.min_year}")
-    elif lst.year == cfg.min_year:
+    elif lst.year < p.min_year:
+        reasons.append(f"an {lst.year} < {p.min_year}")
+    elif lst.year == p.min_year and lst.kind == "car":
         flags.append(f"{lst.year}: verifica luna primei inmatriculari")
 
-    if cfg.max_km and lst.km is not None and lst.km > cfg.max_km:
+    if p.max_km and lst.km is not None and lst.km > p.max_km:
         reasons.append(f"{lst.km} km peste limita")
 
     if lst.range_km is None:
@@ -60,50 +76,53 @@ def evaluate(lst: Listing, cfg: Settings, first_seen_ts: float | None, now: date
             flags.append("autonomie necunoscuta: verific-o")
         else:
             reasons.append("autonomie necunoscuta")
-    elif lst.range_km < cfg.min_range_km:
-        reasons.append(f"autonomie {lst.range_km} km < {cfg.min_range_km}")
+    elif lst.range_km < p.min_range_km:
+        reasons.append(f"autonomie {lst.range_km} km < {p.min_range_km}")
     elif lst.range_source != "anunt":
         flags.append(f"autonomie ~{lst.range_km} km (estimare, verific-o)")
 
     age, age_source = effective_age_days(lst, first_seen_ts, now)
-    if age is not None and age > cfg.max_listing_age_days:
+    if age is not None and age > p.max_listing_age_days:
         reasons.append(f"anunt de {age:.1f} zile")
     if age_source == "prima vedere":
         flags.append("data anuntului lipseste: ma bazez pe prima vedere")
 
     text = f"{lst.title} {lst.text}".casefold()
-    hit = next((k for k in cfg.exclude_keywords if k in text), None)
+    hit = next((k for k in p.exclude_keywords if k in text), None)
     if hit:
         reasons.append(f"contine '{hit}'")
-    if cfg.include_keywords and not any(k in text for k in cfg.include_keywords):
+    if p.include_keywords and not any(k in text for k in p.include_keywords):
         reasons.append("nu contine cuvintele cerute")
     if _NON_ELECTRIC.search(lst.title):
-        reasons.append("nu pare 100% electrica")
+        reasons.append("nu pare 100% electric")
 
     return {"ok": not reasons, "reasons": reasons, "flags": flags, "age_days": age, "age_source": age_source}
 
 
 def score_deals(deals: list[dict], cfg: Settings) -> None:
     """Adauga 'below_market_pct' si 'score' pe fiecare oferta; sorteaza lista pe loc (cele mai bune primele)."""
-    by_model: dict[str, list[float]] = {}
+    by_model: dict[tuple[str, str], list[float]] = {}
     for d in deals:
-        by_model.setdefault(model_key(d["title"]), []).append(d["price_eur"])
+        by_model.setdefault((d.get("kind", "car"), model_key(d["title"])), []).append(d["price_eur"])
     for d in deals:
-        prices = by_model[model_key(d["title"])]
+        kind = d.get("kind", "car")
+        prices = by_model[(kind, model_key(d["title"]))]
         pct = None
         if len(prices) >= 3:
             med = statistics.median(prices)
             if med > 0:
                 pct = round((med - d["price_eur"]) / med * 100, 1)
         d["below_market_pct"] = pct
+        p = cfg.profile_for(kind)
         score = (pct or 0.0)
         if d.get("range_km"):
-            score += (min(d["range_km"], 500) - cfg.min_range_km) / 40
+            cap = 500 if kind == "car" else 150
+            score += (min(d["range_km"], cap) - p.min_range_km) / (40 if kind == "car" else 15)
         if d.get("is_new"):
             score += 3
         if d.get("price_drop"):
             score += 3
         if d.get("km"):
-            score -= d["km"] / 20000
+            score -= d["km"] / (20000 if kind == "car" else 5000)
         d["score"] = round(score, 1)
     deals.sort(key=lambda d: (-d["score"], d["price_eur"]))

@@ -38,7 +38,7 @@ def main() -> None:
         log.warning("Nu ai nicio cautare configurata: adauga linkuri in optiunea 'searches'.")
 
     stop = threading.Event()
-    scheduler = Scheduler(settings.run_times, runner.run, settings.run_on_start)
+    scheduler = Scheduler(lambda: settings.run_times, runner.run, settings.run_on_start)
     threading.Thread(target=scheduler.run_forever, args=(stop,), name="scheduler", daemon=True).start()
 
     httpd = serve(runner, store, settings)
