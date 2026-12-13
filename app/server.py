@@ -22,8 +22,8 @@ KNOWN_BRANDS = [
     "Leapmotor", "Geely", "Lynk & Co", "Polestar", "Jeep", "Xpeng",
 ]
 KNOWN_SCOOTER_BRANDS = [
-    "Niu", "Yadea", "Segway", "Super Soco", "Horwin", "Askoll", "Silence", "Gogoro", "Vespa", "BMW", "Zero",
-    "Kymco", "Govecs", "Unu", "Sunra", "Rieju", "Honda", "Peugeot", "Piaggio",
+    "Yamaha", "Honda", "Niu", "Yadea", "Segway", "Super Soco", "Horwin", "Askoll", "Silence", "Gogoro", "Vespa", "BMW", "Zero",
+    "Kymco", "Govecs", "Unu", "Sunra", "Rieju", "Peugeot", "Piaggio", "Suzuki", "Kawasaki", "SYM",
 ]
 _WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 

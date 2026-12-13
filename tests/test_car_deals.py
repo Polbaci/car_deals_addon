@@ -365,7 +365,7 @@ class ScooterTests(unittest.TestCase):
         self.assertTrue(all(d["kind"] == "scooter" for d in run["deals"]))
         self.assertEqual(run["searches"][0]["mode"], "html")
         title, msg = build_message(run, 5)
-        self.assertIn("Scutere electrice", title)
+        self.assertIn("Scutere", title)
         self.assertIn("[scuter]", msg)
 
     def test_mixed_kinds_scored_separately(self):
@@ -386,6 +386,86 @@ class ScooterTests(unittest.TestCase):
         self.assertEqual(out["searches"][0]["kind"], "scooter")
         with self.assertRaises(ValueError):
             sanitize_ui({"scooter_max_price_eur": "50"})
+
+
+YAMAHA_HTML = """
+<html><body>
+<article><a href="/anunt/yamaha-xmax-125-cluj-1.html"><h2>Yamaha XMAX 125 ABS</h2></a><p>2.900 lei</p><p>Cluj-Napoca, Cluj - Azi la 09:10</p><span>2018 - 31.000 km</span></article>
+<article><a href="/anunt/honda-sh-125-zalau-2.html"><h2>Honda SH 125i</h2></a><p>2 500 lei</p><p>Zalau - Ieri la 20:00</p><span>2016 - 40.000 km</span></article>
+<article><a href="/anunt/honda-pcx-125-bucuresti-3.html"><h2>Honda PCX 125</h2></a><p>2.800 lei</p><p>Bucuresti, Sectorul 2 - Azi la 11:00</p><span>2017</span></article>
+<article><a href="/anunt/yamaha-nmax-155-timis-4.html"><h2>Yamaha NMAX 155</h2></a><p>2.700 lei</p><p>Timisoara - Azi la 08:00</p><span>2019</span></article>
+<article><a href="/anunt/yamaha-aerox-timis-5.html"><h2>Yamaha Aerox 125 cmc</h2></a><p>3.400 lei</p><p>Lugoj, Timis - Azi la 08:05</p><span>2015</span></article>
+<article><a href="/anunt/honda-forza-timis-6.html"><h2>Honda Forza scuter</h2></a><p>2.950 lei</p><p>Lugoj - Azi la 07:00</p><span>2014</span></article>
+<article><a href="/anunt/yamaha-xmax-125-vechi-7.html"><h2>Yamaha XMAX 125</h2></a><p>2.600 lei</p><p>Cluj-Napoca - 02 decembrie 2026</p><span>2015</span></article>
+<article><a href="/anunt/suzuki-burgman-125-cluj-8.html"><h2>Suzuki Burgman 125</h2></a><p>2.300 lei</p><p>Cluj-Napoca - Azi la 06:00</p><span>2012</span></article>
+<article><a href="/anunt/yamaha-xmax-125-eur-9.html"><h2>Yamaha XMAX 125 import</h2></a><p>650 €</p><p>Dej, Cluj - Azi la 05:00</p><span>2017</span></article>
+</body></html>
+"""
+
+
+class PetrolScooterTests(unittest.TestCase):
+    """Filtrul cerut: scuter Yamaha/Honda 125 cmc, max 3000 lei, din Salaj/Cluj/Timis, anunt de max 4 zile."""
+
+    def setUp(self):
+        self.cfg = load_settings({
+            "searches": [{"name": "P", "url": "https://www.publi24.ro/anunturi/auto-moto/motociclete-second-hand/yamaha/cluj/", "kind": "scooter"}],
+            "scooter_brands": ["Yamaha", "Honda"], "scooter_max_price_ron": 3000, "scooter_max_price_eur": 100000,
+            "scooter_min_cc": 125, "scooter_max_cc": 125, "scooter_locations": ["Salaj", "Cluj", "Timis"],
+            "scooter_electric_only": False, "scooter_min_year": 2000, "scooter_max_listing_age_days": 4, "max_pages_per_search": 1,
+        })
+
+    def search(self):
+        return run_all(self.cfg, Store(":memory:"), lambda url: YAMAHA_HTML, NOW, pause=0)
+
+    def test_end_to_end(self):
+        run = self.search()
+        got = sorted(d["title"] for d in run["deals"])
+        # Trec: XMAX 125 (Cluj, 2900 lei), SH 125i (Zalau = Salaj, 2500 lei) si Forza (Lugoj = Timis, 2950 lei, cilindree necunoscuta).
+        self.assertEqual(got, ["Honda Forza scuter", "Honda SH 125i", "Yamaha XMAX 125 ABS"])
+        rej = " | ".join(run["rejected"])
+        for why in ("alta locatie",              # PCX din Bucuresti
+                    "cilindree N cmc",           # NMAX 155
+                    "lei peste buget",           # Aerox 3400 lei si XMAX import 650 EUR = 3250 lei
+                    "marca nu e in lista ta",    # Suzuki
+                    "anunt de N zile"):          # XMAX din 2 decembrie
+            self.assertIn(why, rej)
+
+    def test_unknown_cc_is_kept_with_flag(self):
+        forza = next(d for d in self.search()["deals"] if d["title"] == "Honda Forza scuter")
+        self.assertIsNone(forza["cc"])
+        self.assertIn("cilindree necunoscuta: verific-o", forza["flags"])
+
+    def test_no_range_requirement_for_petrol(self):
+        from app.pipeline import format_deal
+        self.assertIn("2.900 lei", format_deal(next(d for d in self.search()["deals"] if "ABS" in d["title"])))
+        for d in self.search()["deals"]:
+            self.assertIsNone(d["range_km"])
+            self.assertNotIn("autonomie", " ".join(d["flags"]))
+            self.assertIn(d["cc"], (125, None))
+
+    def test_parse_cc(self):
+        from app.ranges import parse_cc
+        self.assertEqual(parse_cc("Honda SH 125i"), 125)
+        self.assertEqual(parse_cc("Yamaha NMAX 155"), 155)
+        self.assertEqual(parse_cc("Scuter 125 cc Yamaha"), 125)
+        self.assertEqual(parse_cc("Yamaha Aerox", "motor 49 cmc"), 49)
+        self.assertIsNone(parse_cc("Honda Forza 2019"))        # anul nu e cilindree
+        self.assertIsNone(parse_cc("Honda Forza scuter"))
+
+    def test_places(self):
+        from app.places import matches_location
+        locs = ["Salaj", "Cluj", "Timis"]
+        for ok in ("Zalău, Sălaj", "Cluj-Napoca", "Lugoj", "Timișoara - Azi la 10:00", "Dej", "jud. Timiș"):
+            self.assertTrue(matches_location(ok, locs), ok)
+        for no in ("București, Sectorul 2", "Brașov", "Deva - Hunedoara", "Dejani"):
+            self.assertFalse(matches_location(no, locs), no)
+
+    def test_eur_listing_converted_to_lei(self):
+        l = Listing(site="X", id="1", url="u", title="Yamaha XMAX 125", price=650.0, currency="EUR", year=2017, km=None,
+                    created_at=NOW, text="Cluj", kind="scooter", location="Cluj")
+        self.assertFalse(evaluate(l, self.cfg, None, NOW)["ok"])     # 650 EUR * 5 = 3250 lei > 3000
+        l.price = 590.0                                               # 2950 lei
+        self.assertTrue(evaluate(l, self.cfg, None, NOW)["ok"])
 
 
 class NotifyTests(unittest.TestCase):

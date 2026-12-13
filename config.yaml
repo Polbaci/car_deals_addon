@@ -1,5 +1,5 @@
 name: Car Deals (masini electrice)
-version: "0.4.0"
+version: "0.5.0"
 slug: car_deals
 description: Cauta anunturi de masini si scutere electrice pe site-urile alese de tine si te anunta pe telefon cand apar oferte noi
 url: https://github.com/Polbaci/fulfilo-ha
@@ -39,6 +39,12 @@ options:
   scooter_max_listing_age_days: 4
   scooter_max_km: 0
   scooter_include_keywords: []
+  locations: []
+  scooter_locations: []
+  scooter_electric_only: true
+  scooter_max_price_ron: 0
+  scooter_min_cc: 0
+  scooter_max_cc: 0
   exclude_keywords:
     - avariat
     - lovit
@@ -84,6 +90,14 @@ schema:
   scooter_max_km: int(0,300000)?
   scooter_include_keywords:
     - str
+  locations:
+    - str
+  scooter_locations:
+    - str
+  scooter_electric_only: bool?
+  scooter_max_price_ron: int(0,1000000)?
+  scooter_min_cc: int(0,2500)?
+  scooter_max_cc: int(0,2500)?
   exclude_keywords:
     - str
   ron_per_eur: float(1,20)

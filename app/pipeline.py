@@ -33,6 +33,7 @@ def _deal(lst: Listing, ev: dict, first_seen: float, prev_price: float | None, i
         "year": lst.year,
         "km": lst.km,
         "range_km": lst.range_km,
+        "cc": lst.cc,
         "range_source": lst.range_source,
         "age_days": None if ev["age_days"] is None else round(ev["age_days"], 1),
         "age_source": ev["age_source"],
@@ -105,11 +106,14 @@ def run_all(cfg: Settings, store: Store, fetch_fn=fetch.get, now: datetime | Non
 
 
 def format_deal(d: dict) -> str:
-    parts = [f"{d['price_eur']:,.0f} €".replace(",", ".")]
+    ron = str(d.get("currency", "EUR")).upper() in ("RON", "LEI")
+    parts = [(f"{d['price']:,.0f} lei" if ron else f"{d['price_eur']:,.0f} €").replace(",", ".")]
     if d.get("year"):
         parts.append(str(d["year"]))
     if d.get("km") is not None:
         parts.append(f"{d['km']:,} km".replace(",", "."))
+    if d.get("cc"):
+        parts.append(f"{d['cc']} cmc")
     if d.get("range_km"):
         parts.append(f"~{d['range_km']} km autonomie" + ("" if d["range_source"] == "anunt" else "*"))
     if d.get("age_days") is not None:
@@ -126,7 +130,7 @@ def format_deal(d: dict) -> str:
 def build_message(run: dict, top_n: int, only_new: bool = False) -> tuple[str, str]:
     deals = run["deals"]
     kinds = {d.get("kind", "car") for d in deals}
-    what = "Scutere electrice" if kinds == {"scooter"} else "Masini electrice" if kinds <= {"car"} else "Vehicule electrice"
+    what = "Scutere" if kinds == {"scooter"} else "Masini electrice" if kinds <= {"car"} else "Vehicule"
     if only_new:
         n = len(deals)
         title = f"{what}: {n} " + ("oferta noua" if n == 1 else "oferte noi")

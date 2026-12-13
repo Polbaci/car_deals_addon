@@ -21,10 +21,11 @@ _NUMBERS = (
     ("scooter_max_price_eur", 200, 100000, True), ("scooter_min_range_km", 0, 500, True),
     ("scooter_min_year", 2000, 2100, True), ("scooter_max_listing_age_days", 0.1, 365, False),
     ("scooter_max_km", 0, 300000, True), ("run_every_hours", 0, 24, True),
+    ("scooter_max_price_ron", 0, 1000000, True), ("scooter_min_cc", 0, 2500, True), ("scooter_max_cc", 0, 2500, True),
 )
 _LISTS = ("brands", "include_keywords", "exclude_keywords", "scooter_brands", "scooter_include_keywords",
-          "scooter_exclude_keywords")
-UI_KEYS = ("searches", "run_times", "notify_service", "notify_only_new") + _LISTS + tuple(n[0] for n in _NUMBERS)
+          "scooter_exclude_keywords", "locations", "scooter_locations")
+UI_KEYS = ("searches", "run_times", "notify_service", "notify_only_new", "scooter_electric_only") + _LISTS + tuple(n[0] for n in _NUMBERS)
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
 
 DEFAULT_SCOOTER_EXCLUDE = [
@@ -51,6 +52,11 @@ class Profile:
     brands: list[str] = field(default_factory=list)
     include_keywords: list[str] = field(default_factory=list)
     exclude_keywords: list[str] = field(default_factory=list)
+    locations: list[str] = field(default_factory=list)  # judete/localitati; gol = oriunde
+    electric_only: bool = True  # False = si vehicule termice: fara cerinte de autonomie / "electric"
+    max_price_ron: int = 0  # 0 = fara limita in lei (limita in euro se aplica oricum)
+    min_cc: int = 0  # cilindree minima in cmc (0 = oricare)
+    max_cc: int = 0
 
 
 @dataclass
@@ -68,6 +74,7 @@ class Settings:
     max_km: int = 0
     include_keywords: list[str] = field(default_factory=list)
     exclude_keywords: list[str] = field(default_factory=list)
+    locations: list[str] = field(default_factory=list)
     # profil scutere
     scooter_brands: list[str] = field(default_factory=list)
     scooter_max_price_eur: float = 3000
@@ -77,6 +84,11 @@ class Settings:
     scooter_max_km: int = 0
     scooter_include_keywords: list[str] = field(default_factory=list)
     scooter_exclude_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_SCOOTER_EXCLUDE))
+    scooter_locations: list[str] = field(default_factory=list)
+    scooter_electric_only: bool = True
+    scooter_max_price_ron: int = 0
+    scooter_min_cc: int = 0
+    scooter_max_cc: int = 0
     # comune
     include_unknown_range: bool = True
     max_pages_per_search: int = 3
@@ -95,11 +107,12 @@ class Settings:
             return Profile(
                 "scooter", self.scooter_max_price_eur, self.scooter_min_range_km, self.scooter_min_year,
                 self.scooter_max_listing_age_days, self.scooter_max_km, self.scooter_brands,
-                self.scooter_include_keywords, self.scooter_exclude_keywords,
+                self.scooter_include_keywords, self.scooter_exclude_keywords, self.scooter_locations,
+                self.scooter_electric_only, self.scooter_max_price_ron, self.scooter_min_cc, self.scooter_max_cc,
             )
         return Profile(
             "car", self.max_price_eur, self.min_range_km, self.min_year, self.max_listing_age_days, self.max_km,
-            self.brands, self.include_keywords, self.exclude_keywords,
+            self.brands, self.include_keywords, self.exclude_keywords, self.locations,
         )
 
 
@@ -189,6 +202,11 @@ def sanitize_ui(body: dict) -> dict:
         out["notify_service"] = svc
     if "notify_only_new" in body:
         out["notify_only_new"] = bool(body["notify_only_new"])
+    if "scooter_electric_only" in body:
+        out["scooter_electric_only"] = bool(body["scooter_electric_only"])
+    mn, mx = out.get("scooter_min_cc"), out.get("scooter_max_cc")
+    if mn and mx and mn > mx:
+        raise ValueError("Cilindreea minima nu poate fi mai mare decat maxima")
     return out
 
 
@@ -203,6 +221,7 @@ def editable_view(s: Settings) -> dict:
         "run_times": s.run_times,
         "notify_service": s.notify_service,
         "notify_only_new": s.notify_only_new,
+        "scooter_electric_only": s.scooter_electric_only,
     }
     for key in _LISTS + tuple(n[0] for n in _NUMBERS):
         view[key] = getattr(s, key)
@@ -241,7 +260,8 @@ def load_settings(opts: dict | None = None, ui: dict | None = None) -> Settings:
         if key in opts:
             val = float(opts[key])
             setattr(s, key, int(val) if as_int else val)
-    for key in ("brands", "scooter_brands", "include_keywords", "exclude_keywords", "scooter_include_keywords"):
+    for key in ("brands", "scooter_brands", "include_keywords", "exclude_keywords", "scooter_include_keywords",
+                "locations", "scooter_locations"):
         if key in opts:
             setattr(s, key, [k.casefold() for k in _str_list(opts.get(key))])
     if "scooter_exclude_keywords" in opts:
@@ -249,6 +269,7 @@ def load_settings(opts: dict | None = None, ui: dict | None = None) -> Settings:
     else:
         s.scooter_exclude_keywords = [k.casefold() for k in DEFAULT_SCOOTER_EXCLUDE]
 
+    s.scooter_electric_only = bool(opts.get("scooter_electric_only", s.scooter_electric_only))
     s.include_unknown_range = bool(opts.get("include_unknown_range", s.include_unknown_range))
     s.max_pages_per_search = max(1, int(opts.get("max_pages_per_search", s.max_pages_per_search)))
     s.ron_per_eur = float(opts.get("ron_per_eur", s.ron_per_eur)) or 5.0
