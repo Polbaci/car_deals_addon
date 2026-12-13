@@ -115,6 +115,7 @@ function dealHtml(d, i) {
   const bits = [];
   if (d.year) bits.push(d.year);
   if (d.km != null) bits.push(fmt(d.km) + " km");
+  if (d.cc) bits.push(d.cc + " cmc");
   if (d.range_km) bits.push("~" + d.range_km + " km autonomie" + (d.range_source === "anunt" ? "" : "*"));
   if (d.age_days != null) bits.push("anunt de " + String(d.age_days).replace(".", ",") + " zile");
   if (d.location) bits.push(esc(d.location));
@@ -125,7 +126,7 @@ function dealHtml(d, i) {
   tags.push('<span class="tag">' + KIND_LABEL[d.kind || "car"] + '</span><span class="tag">' + esc(d.site) + '</span>');
   return '<div class="deal"><div>' + tags.join("") + '</div>' +
     '<div><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + (i + 1) + '. ' + esc(d.title) + '</a></div>' +
-    '<div><span class="price">' + fmt(d.price_eur) + ' €</span> · ' + bits.join(" · ") + '</div>' +
+    '<div><span class="price">' + (["RON", "LEI"].includes(String(d.currency).toUpperCase()) ? fmt(d.price) + ' lei' : fmt(d.price_eur) + ' €') + '</span> · ' + bits.join(" · ") + '</div>' +
     (d.flags && d.flags.length ? '<div class="flags">' + d.flags.map(esc).join(" · ") + '</div>' : "") + '</div>';
 }
 
@@ -143,7 +144,12 @@ async function load() {
   const kinds = new Set(c.searches.map(s => s.kind));
   const parts = [];
   if (kinds.has("car") || !kinds.size) parts.push("Masini: pana la " + fmt(c.car.max_price_eur) + " €, autonomie peste " + c.car.min_range_km + " km, din " + c.car.min_year + ", anunturi de max " + c.car.max_listing_age_days + " zile");
-  if (kinds.has("scooter")) parts.push("Scutere: pana la " + fmt(c.scooter.max_price_eur) + " €, autonomie peste " + c.scooter.min_range_km + " km, din " + c.scooter.min_year + ", anunturi de max " + c.scooter.max_listing_age_days + " zile");
+  if (kinds.has("scooter")) {
+    const sc = c.scooter, price = sc.max_price_ron ? fmt(sc.max_price_ron) + " lei" : fmt(sc.max_price_eur) + " €";
+    parts.push("Scutere" + (sc.electric_only ? " electrice" : "") + ": pana la " + price + (sc.electric_only ? ", autonomie peste " + sc.min_range_km + " km" : "") +
+      (sc.min_cc || sc.max_cc ? ", " + (sc.min_cc === sc.max_cc ? sc.min_cc : (sc.min_cc || 0) + "-" + (sc.max_cc || "∞")) + " cmc" : "") +
+      (sc.locations.length ? ", din " + sc.locations.join("/") : "") + ", anunturi de max " + sc.max_listing_age_days + " zile");
+  }
   $("sub").textContent = parts.join(" · ") + ". Ruleaza " + (c.run_every_hours ? "din " + c.run_every_hours + " in " + c.run_every_hours + " ore" : "la " + c.run_times.join(", ")) + ".";
   $("run").disabled = r.running;
   $("run").textContent = r.running ? "Se cauta..." : "Cauta acum";
@@ -167,13 +173,16 @@ const PRESETS = [
   { label: "OLX masini electrice", kind: "car", name: "OLX masini electrice", url: "https://www.olx.ro/auto-masini-moto-ambarcatiuni/autoturisme/q-masina-electrica/?search%5Border%5D=created_at%3Adesc" },
   { label: "OLX scutere electrice", kind: "scooter", name: "OLX scutere electrice", url: "https://www.olx.ro/oferte/q-scuter-electric/?search%5Border%5D=created_at%3Adesc" },
   { label: "Publi24 scutere electrice", kind: "scooter", name: "Publi24 scutere electrice", url: "https://www.publi24.ro/anunturi/auto-moto/?q=scuter+electric" },
+  { label: "Publi24 Yamaha/Honda in Cluj, Timis, Salaj (6 surse)", multi: ["yamaha", "honda"].flatMap(b => ["cluj", "timis", "salaj"].map(c => ({
+      kind: "scooter", name: "Publi24 " + b + " " + c, url: "https://www.publi24.ro/anunturi/auto-moto/motociclete-second-hand/" + b + "/" + c + "/" }))) },
+  { label: "OLX scuter 125", kind: "scooter", name: "OLX scuter 125", url: "https://www.olx.ro/q-scuter-125/?search%5Border%5D=created_at%3Adesc" },
   { label: "AutoScout24 electrice", kind: "car", name: "AutoScout24 electrice", url: "https://www.autoscout24.ro/lst/ot_vehicul-second-hand/ft_electric" },
 ];
 let state = { tab: "car", known: { car: [], scooter: [] }, v: {}, brands: { car: new Set(), scooter: new Set() } };
 
 const FIELDS = {
-  car:     { brands: "brands", price: "max_price_eur", range: "min_range_km", year: "min_year", age: "max_listing_age_days", km: "max_km", inc: "include_keywords", exc: "exclude_keywords" },
-  scooter: { brands: "scooter_brands", price: "scooter_max_price_eur", range: "scooter_min_range_km", year: "scooter_min_year", age: "scooter_max_listing_age_days", km: "scooter_max_km", inc: "scooter_include_keywords", exc: "scooter_exclude_keywords" },
+  car:     { loc: "locations", brands: "brands", price: "max_price_eur", range: "min_range_km", year: "min_year", age: "max_listing_age_days", km: "max_km", inc: "include_keywords", exc: "exclude_keywords" },
+  scooter: { loc: "scooter_locations", brands: "scooter_brands", price: "scooter_max_price_eur", range: "scooter_min_range_km", year: "scooter_min_year", age: "scooter_max_listing_age_days", km: "scooter_max_km", inc: "scooter_include_keywords", exc: "scooter_exclude_keywords" },
 };
 
 function srcRow(s) {
@@ -210,9 +219,21 @@ function drawPanel() {
     '<label>Vechime anunt (zile)<input type="number" id="f-age" min="0.1" step="0.5"></label>' +
     '<label>Km maxim (0 = fara limita)<input type="number" id="f-km" min="0" step="500"></label></div>' +
     '<label class="lbl">Cuvinte care trebuie sa apara <span class="muted">(virgula; gol = oricare)</span></label><input type="text" id="f-inc" class="wide">' +
-    '<label class="lbl">Cuvinte excluse</label><input type="text" id="f-exc" class="wide">';
+    '<label class="lbl">Cuvinte excluse</label><input type="text" id="f-exc" class="wide">' +
+    '<label class="lbl">Judete / localitati <span class="muted">(virgula; gol = oriunde. Ex: Cluj, Timis, Salaj)</span></label><input type="text" id="f-loc" class="wide">' +
+    (k === "scooter" ?
+      '<div class="grid">' +
+      '<label>Pret maxim (lei) <span class="muted">0 = nu conta; se aplica si limita in €</span><input type="number" id="f-ron" min="0" step="100"></label>' +
+      '<label>Cilindree minima (cmc)<input type="number" id="f-ccmin" min="0" step="1"></label>' +
+      '<label>Cilindree maxima (cmc)<input type="number" id="f-ccmax" min="0" step="1"></label></div>' +
+      '<label class="bar"><input type="checkbox" id="f-electric"> Doar electrice (debifeaza pentru scutere cu benzina: nu se mai cere autonomie)</label>' : "");
   $("f-price").value = v[f.price]; $("f-range").value = v[f.range]; $("f-year").value = v[f.year];
   $("f-age").value = v[f.age]; $("f-km").value = v[f.km]; $("f-inc").value = v[f.inc].join(", "); $("f-exc").value = v[f.exc].join(", ");
+  $("f-loc").value = v[f.loc].join(", ");
+  if (k === "scooter") {
+    $("f-ron").value = v.scooter_max_price_ron; $("f-ccmin").value = v.scooter_min_cc; $("f-ccmax").value = v.scooter_max_cc;
+    $("f-electric").checked = v.scooter_electric_only;
+  }
   known.forEach(b => {
     const isOn = [...on].some(x => x.toLowerCase() === b.toLowerCase());
     const el = document.createElement("button");
@@ -228,6 +249,11 @@ function collectPanel() {
   extraBrands();
   v[f.price] = $("f-price").value; v[f.range] = $("f-range").value; v[f.year] = $("f-year").value;
   v[f.age] = $("f-age").value; v[f.km] = $("f-km").value; v[f.inc] = csv($("f-inc").value); v[f.exc] = csv($("f-exc").value);
+  v[f.loc] = csv($("f-loc").value);
+  if (state.tab === "scooter") {
+    v.scooter_max_price_ron = $("f-ron").value; v.scooter_min_cc = $("f-ccmin").value; v.scooter_max_cc = $("f-ccmax").value;
+    v.scooter_electric_only = $("f-electric").checked;
+  }
 }
 function extraBrands() {
   const el = $("brand-extra"); if (!el) return;
@@ -257,7 +283,7 @@ async function loadSettings() {
 PRESETS.forEach(p => {
   const b = document.createElement("button");
   b.className = "alt small"; b.textContent = "+ " + p.label; b.style.marginRight = "4px";
-  b.onclick = () => srcRow({ kind: p.kind, name: p.name, url: p.url });
+  b.onclick = () => (p.multi || [p]).forEach(x => srcRow({ kind: x.kind, name: x.name, url: x.url }));
   $("presets").appendChild(b);
 });
 $("add-src").onclick = () => srcRow({ kind: "car" });
@@ -271,8 +297,9 @@ $("save").onclick = async () => {
     brands: [...state.brands.car], scooter_brands: [...state.brands.scooter],
   };
   ["max_price_eur", "min_range_km", "min_year", "max_listing_age_days", "max_km",
-   "scooter_max_price_eur", "scooter_min_range_km", "scooter_min_year", "scooter_max_listing_age_days", "scooter_max_km"].forEach(k => body[k] = v[k]);
-  ["include_keywords", "exclude_keywords", "scooter_include_keywords", "scooter_exclude_keywords"].forEach(k => body[k] = v[k]);
+   "scooter_max_price_eur", "scooter_min_range_km", "scooter_min_year", "scooter_max_listing_age_days", "scooter_max_km",
+   "scooter_max_price_ron", "scooter_min_cc", "scooter_max_cc", "scooter_electric_only"].forEach(k => body[k] = v[k]);
+  ["include_keywords", "exclude_keywords", "scooter_include_keywords", "scooter_exclude_keywords", "locations", "scooter_locations"].forEach(k => body[k] = v[k]);
   const res = await fetch("api/settings", { method: "POST", body: JSON.stringify(body) });
   const r = await res.json();
   $("save-msg").textContent = res.ok ? "Salvat. Apasa „Cauta acum” ca sa vezi efectul." : (r.error || "Eroare");

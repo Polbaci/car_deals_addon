@@ -7,6 +7,7 @@ Le poti suprascrie din optiunea `range_overrides` (ex: "mg4=350", "niu=70").
 from __future__ import annotations
 
 import re
+import unicodedata
 
 RANGE_TABLE: dict[str, int] = {
     # peste 300 km
@@ -51,10 +52,28 @@ _BOUNDS = {"car": (100, 1000), "scooter": (20, 400)}
 
 
 def _norm(text: str) -> str:
-    t = text.casefold()
-    for a, b in (("ë", "e"), ("é", "e"), ("è", "e"), ("-", " "), (".", " "), ("_", " ")):
+    t = unicodedata.normalize("NFKD", text.casefold())
+    t = "".join(c for c in t if not unicodedata.combining(c))  # ă→a, ș→s, ț→t, î→i, é→e ...
+    for a, b in (("-", " "), (".", " "), ("_", " ")):
         t = t.replace(a, b)
     return re.sub(r"\s+", " ", t)
+
+
+_CC_UNIT = re.compile(r"(?<![\d.,])(\d{2,4})\s*(?:cc|cmc|cm3|cm³|cm\^3|cm\s*cubi|cm)\b", re.I)
+_CC_BARE = re.compile(r"(?<![\d.,])(\d{2,4})(?=\s|i\b|abs\b|cbs\b|r\b|$|-)", re.I)
+
+
+def parse_cc(title: str, text: str = "") -> int | None:
+    """Cilindreea in cmc: din titlu/text cu unitate ('125 cc', '125 cmc'), altfel un numar tipic din titlu ('SH 125i')."""
+    for src in (title, text):
+        m = _CC_UNIT.search(src or "")
+        if m and 30 <= int(m.group(1)) <= 2500:
+            return int(m.group(1))
+    for m in _CC_BARE.finditer(title or ""):  # 'SH 125i', 'NMAX 155', 'Forza 350'; anii (19xx/20xx) nu sunt cilindree
+        n = int(m.group(1))
+        if 49 <= n <= 1300 and not 1900 <= n <= 2100:
+            return n
+    return None
 
 
 def parse_range(text: str, kind: str = "car") -> int | None:

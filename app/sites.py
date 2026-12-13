@@ -54,6 +54,7 @@ class Listing:
     range_source: str = ""
     price_eur: float = 0.0
     kind: str = "car"
+    cc: int | None = None
 
     @property
     def key(self) -> str:
@@ -276,7 +277,12 @@ def dict_to_listing(d: dict, base_url: str) -> Listing | None:
     text_parts = [title] + [str(d[k]) for k in ("shortDescription", "description", "subtitle") if isinstance(d.get(k), str)]
     loc = d.get("location")
     if isinstance(loc, dict):
-        loc = loc.get("city", {}).get("name") if isinstance(loc.get("city"), dict) else loc.get("name") or loc.get("cityName")
+        parts = []
+        for k in ("city", "region", "district"):
+            v = loc.get(k)
+            parts.append(v.get("name") if isinstance(v, dict) else v)
+        parts += [loc.get("cityName"), loc.get("regionName"), loc.get("name")]
+        loc = ", ".join(dict.fromkeys(str(p) for p in parts if isinstance(p, str) and p))
     full_url = urllib.parse.urljoin(base_url, url)
     return Listing(
         site=site_name(full_url if "://" in url else base_url),

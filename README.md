@@ -15,6 +15,21 @@ Add-on care caută anunțuri pe site-urile alese de tine, aplică filtrele tale 
   din panou verifică imediat dacă ajunge. Notificarea deschide primul anunț la apăsare și o înlocuiește pe cea veche (același `tag`).
 * Politețe: la o căutare pe oră, add-on-ul face cel mult `max_pages_per_search` cereri pe sursă, cu pauză între ele.
 
+## Scutere cu benzină (ex: Yamaha/Honda 125 cmc, sub 3.000 lei, din Cluj/Timiș/Sălaj)
+
+Tab-ul **Scutere** din panou are: marci, **preț maxim în lei** (anunțurile în euro sunt convertite cu `ron_per_eur`),
+**cilindree minimă/maximă** (cmc), **județe/localități** și bifa **Doar electrice**. Debifată, nu se mai cere autonomie și nu
+se mai respinge „benzină/termic". Valori pentru exemplul de mai sus: `scooter_brands: [Yamaha, Honda]`,
+`scooter_max_price_ron: 3000`, `scooter_min_cc: 125`, `scooter_max_cc: 125`,
+`scooter_locations: [Salaj, Cluj, Timis]`, `scooter_electric_only: false`, `scooter_max_listing_age_days: 4`.
+
+* **Locația** se caută în textul anunțului. Pentru Cluj, Timiș și Sălaj sunt incluse și localitățile mari (Zalău, Lugoj,
+  Timișoara, Dej, Turda etc.), pentru că multe site-uri arată doar orașul. Un sat care nu e în listă poate fi ratat: pune-l în câmpul de
+  locații sau folosește și filtrul de județ al site-ului în linkul sursei.
+* **Cilindreea** se citește din titlu („125 cc", „SH 125i", „NMAX 155"). Dacă lipsește, anunțul rămâne cu avertismentul
+  „cilindree necunoscută: verific-o".
+* Dacă sursa nu e doar de scutere (ex: motociclete), pot apărea și modele precum MT-125; folosește linkuri din categoria scutere.
+
 ## Mașini, scutere și mai multe site-uri
 
 Fiecare **sursă de căutare** are un tip: **Mașină** sau **Scuter**. Tipul alege setul de filtre aplicat anunțurilor din

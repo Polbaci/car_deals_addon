@@ -7,7 +7,8 @@ import statistics
 from datetime import datetime, timezone
 
 from .config import Settings
-from .ranges import _norm, model_name, resolve_range
+from .places import matches_location
+from .ranges import _norm, model_name, parse_cc, resolve_range
 from .sites import Listing
 
 _NON_ELECTRIC = re.compile(r"\b(diesel|benzin[aă]?|hybrid|hibrid|mhev|phev|gpl|termic)\b", re.I)
@@ -53,10 +54,29 @@ def evaluate(lst: Listing, cfg: Settings, first_seen_ts: float | None, now: date
     flags: list[str] = []
 
     lst.price_eur = round(to_eur(lst.price, lst.currency, cfg.ron_per_eur), 0)
-    lst.range_km, lst.range_source = resolve_range(lst.title, lst.text, cfg.range_overrides, lst.kind)
+    if p.electric_only:
+        lst.range_km, lst.range_source = resolve_range(lst.title, lst.text, cfg.range_overrides, lst.kind)
+    else:
+        lst.range_km, lst.range_source = None, ""
 
     if lst.price_eur > p.max_price_eur:
         reasons.append(f"pret {lst.price_eur:.0f} EUR peste buget")
+    if p.max_price_ron:
+        price_ron = lst.price if lst.currency.upper() in ("RON", "LEI") else lst.price * cfg.ron_per_eur
+        if price_ron > p.max_price_ron:
+            reasons.append(f"pret {price_ron:.0f} lei peste buget")
+
+    if p.locations:
+        place = f"{lst.location} {lst.text}" if lst.location else lst.text
+        if not matches_location(place, p.locations):
+            reasons.append("alta locatie")
+
+    if p.min_cc or p.max_cc:
+        lst.cc = parse_cc(lst.title, lst.text)
+        if lst.cc is None:
+            flags.append("cilindree necunoscuta: verific-o")
+        elif (p.min_cc and lst.cc < p.min_cc) or (p.max_cc and lst.cc > p.max_cc):
+            reasons.append(f"cilindree {lst.cc} cmc")
 
     if p.brands and not matches_brand(lst.title, p.brands):
         reasons.append("marca nu e in lista ta")
@@ -71,15 +91,16 @@ def evaluate(lst: Listing, cfg: Settings, first_seen_ts: float | None, now: date
     if p.max_km and lst.km is not None and lst.km > p.max_km:
         reasons.append(f"{lst.km} km peste limita")
 
-    if lst.range_km is None:
-        if cfg.include_unknown_range:
-            flags.append("autonomie necunoscuta: verific-o")
-        else:
-            reasons.append("autonomie necunoscuta")
-    elif lst.range_km < p.min_range_km:
-        reasons.append(f"autonomie {lst.range_km} km < {p.min_range_km}")
-    elif lst.range_source != "anunt":
-        flags.append(f"autonomie ~{lst.range_km} km (estimare, verific-o)")
+    if p.electric_only:
+        if lst.range_km is None:
+            if cfg.include_unknown_range:
+                flags.append("autonomie necunoscuta: verific-o")
+            else:
+                reasons.append("autonomie necunoscuta")
+        elif lst.range_km < p.min_range_km:
+            reasons.append(f"autonomie {lst.range_km} km < {p.min_range_km}")
+        elif lst.range_source != "anunt":
+            flags.append(f"autonomie ~{lst.range_km} km (estimare, verific-o)")
 
     age, age_source = effective_age_days(lst, first_seen_ts, now)
     if age is not None and age > p.max_listing_age_days:
@@ -93,7 +114,7 @@ def evaluate(lst: Listing, cfg: Settings, first_seen_ts: float | None, now: date
         reasons.append(f"contine '{hit}'")
     if p.include_keywords and not any(k in text for k in p.include_keywords):
         reasons.append("nu contine cuvintele cerute")
-    if _NON_ELECTRIC.search(lst.title):
+    if p.electric_only and _NON_ELECTRIC.search(lst.title):
         reasons.append("nu pare 100% electric")
 
     return {"ok": not reasons, "reasons": reasons, "flags": flags, "age_days": age, "age_source": age_source}
