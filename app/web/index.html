@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Oferte masini</title>
+<title>Oferte vehicule electrice</title>
 <style>
   :root { --bg:#fff; --fg:#1b1f23; --muted:#667; --line:#e3e6ea; --accent:#0b7a4b; --warn:#b26a00; --card:#f6f8fa; }
   @media (prefers-color-scheme: dark) {
@@ -12,11 +12,14 @@
   body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,sans-serif; }
   h1 { font-size:20px; margin:0 0 4px; }
   .muted { color:var(--muted); font-size:13px; }
-  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; align-items:center; }
   button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
   button.alt { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  button.small { padding:4px 10px; font-size:13px; }
   button:disabled { opacity:.5; cursor:default; }
-  input[type=text] { flex:1; min-width:220px; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  input[type=text], input[type=number], select, textarea { padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; box-sizing:border-box; }
+  input[type=text].grow { flex:1; min-width:200px; }
+  .wide { width:100%; }
   .deal { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:12px; margin:10px 0; }
   .deal a { color:var(--fg); font-weight:600; text-decoration:none; }
   .deal a:hover { text-decoration:underline; }
@@ -26,14 +29,69 @@
   .flags { color:var(--warn); font-size:13px; margin-top:4px; }
   pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; font-size:12px; }
   details { margin-top:16px; }
+  #settings { border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--card); }
+  .lbl { display:block; margin:12px 0 4px; font-weight:600; font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-top:12px; }
+  .grid label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .chip { border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:99px; padding:4px 12px; font-size:13px; cursor:pointer; }
+  .chip.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tabs { display:flex; gap:6px; margin:12px 0 0; }
+  .tab { background:transparent; color:var(--fg); border:1px solid var(--line); border-radius:8px 8px 0 0; }
+  .tab.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .panel { border:1px solid var(--line); border-radius:0 8px 8px 8px; padding:4px 12px 12px; background:var(--bg); }
+  .src { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; align-items:center; }
+  .src input[type=text].name { width:150px; }
+  .filter { display:flex; gap:6px; margin:4px 0 8px; }
 </style>
 </head>
 <body>
-<h1>Oferte masini electrice</h1>
+<h1>Oferte vehicule electrice</h1>
 <div class="muted" id="sub">Se incarca...</div>
 <div class="bar">
   <button id="run">Cauta acum</button>
   <button class="alt" id="reload">Reimprospateaza</button>
+</div>
+
+<details id="settings">
+  <summary><b>Setari</b> (surse de cautare, marci, buget, ore)</summary>
+  <p class="muted">Se salveaza aici si se aplica imediat, fara repornire. Valorile din panou au prioritate fata de pagina de configurare a add-on-ului.</p>
+
+  <label class="lbl">Surse de cautare <span class="muted">(oricate site-uri; fiecare sursa foloseste filtrele tipului ales)</span></label>
+  <div id="sources"></div>
+  <div class="bar">
+    <button class="alt small" id="add-src">+ Adauga sursa</button>
+    <span class="muted">Sugestii (verifica-le cu „Testeaza un link” de mai jos):</span>
+    <span id="presets"></span>
+  </div>
+
+  <div class="tabs"><button class="tab on" data-tab="car">Masini</button><button class="tab" data-tab="scooter">Scutere</button></div>
+  <div class="panel" id="panel"></div>
+
+  <div class="grid">
+    <label>Ruleaza la fiecare (ore) <span class="muted">0 = la orele de mai jos; 1 = in fiecare ora</span><input type="number" id="s-every" min="0" max="24" step="1"></label>
+    <label>Ore fixe de rulare <span class="muted">(ex: 08:00, 18:00; folosite doar daca intervalul e 0)</span><input type="text" id="s-times"></label>
+  </div>
+
+  <label class="lbl">Notificari pe telefon</label>
+  <div class="bar">
+    <input type="text" id="s-notify" class="grow" placeholder="notify.mobile_app_telefonul_tau">
+    <button class="alt small" id="notify-test" type="button">Trimite o notificare de test</button>
+  </div>
+  <label class="bar"><input type="checkbox" id="s-onlynew"> Notifica doar ofertele noi (sau cu pret scazut) de la ultima notificare</label>
+  <div class="muted" id="notify-msg"></div>
+
+  <div class="bar">
+    <button id="save">Salveaza setarile</button>
+    <button class="alt" id="reset">Revino la configurarea add-on-ului</button>
+    <span id="save-msg" class="muted"></span>
+  </div>
+</details>
+
+<div class="filter" id="kindfilter" hidden>
+  <button class="alt small" data-k="">Toate</button>
+  <button class="alt small" data-k="car">Masini</button>
+  <button class="alt small" data-k="scooter">Scutere</button>
 </div>
 <div id="deals"></div>
 <div id="stats" class="muted"></div>
@@ -41,7 +99,7 @@
 <details>
   <summary>Testeaza un link de cautare</summary>
   <p class="muted">Lipeste linkul unei cautari (cu filtrele aplicate pe site) ca sa vezi ce anunturi poate citi add-on-ul.</p>
-  <div class="bar"><input type="text" id="dbg-url" placeholder="https://www.autovit.ro/autoturisme?..."><button id="dbg">Testeaza</button></div>
+  <div class="bar"><input type="text" id="dbg-url" class="grow" placeholder="https://www.olx.ro/oferte/q-scuter-electric/"><button id="dbg">Testeaza</button></div>
   <pre id="dbg-out" hidden></pre>
 </details>
 
@@ -49,7 +107,10 @@
 const $ = id => document.getElementById(id);
 const fmt = n => n == null ? "?" : Math.round(n).toLocaleString("ro-RO");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const KIND_LABEL = { car: "Masina", scooter: "Scuter" };
+let dealFilter = "", lastRun = null;
 
+// ---- oferte ----------------------------------------------------------------------------------------
 function dealHtml(d, i) {
   const bits = [];
   if (d.year) bits.push(d.year);
@@ -61,22 +122,34 @@ function dealHtml(d, i) {
   if (d.is_new) tags.push('<span class="tag new">nou</span>');
   if (d.below_market_pct > 0) tags.push('<span class="tag">' + Math.round(d.below_market_pct) + '% sub piata</span>');
   if (d.price_drop) tags.push('<span class="tag">pret scazut cu ' + fmt(d.price_drop) + '</span>');
-  tags.push('<span class="tag">' + esc(d.site) + '</span>');
+  tags.push('<span class="tag">' + KIND_LABEL[d.kind || "car"] + '</span><span class="tag">' + esc(d.site) + '</span>');
   return '<div class="deal"><div>' + tags.join("") + '</div>' +
     '<div><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + (i + 1) + '. ' + esc(d.title) + '</a></div>' +
     '<div><span class="price">' + fmt(d.price_eur) + ' €</span> · ' + bits.join(" · ") + '</div>' +
     (d.flags && d.flags.length ? '<div class="flags">' + d.flags.map(esc).join(" · ") + '</div>' : "") + '</div>';
 }
 
+function drawDeals() {
+  const run = lastRun;
+  if (!run) { $("deals").innerHTML = '<p class="muted">Nicio rulare inca. Apasa „Cauta acum”.</p>'; return; }
+  const list = run.deals.filter(d => !dealFilter || (d.kind || "car") === dealFilter);
+  $("kindfilter").hidden = !run.deals.some(d => d.kind === "scooter") || !run.deals.some(d => (d.kind || "car") === "car");
+  $("deals").innerHTML = list.length ? list.map(dealHtml).join("") : '<p>Nicio oferta care sa respecte filtrele la ultima rulare.</p>';
+}
+
 async function load() {
   const r = await (await fetch("api/results")).json();
   const c = r.config, run = r.run;
-  $("sub").textContent = "Pana la " + fmt(c.max_price_eur) + " €, autonomie peste " + c.min_range_km + " km, din " + c.min_year +
-    ", anunturi de max " + c.max_listing_age_days + " zile. Ruleaza la " + c.run_times.join(", ") + ".";
+  const kinds = new Set(c.searches.map(s => s.kind));
+  const parts = [];
+  if (kinds.has("car") || !kinds.size) parts.push("Masini: pana la " + fmt(c.car.max_price_eur) + " €, autonomie peste " + c.car.min_range_km + " km, din " + c.car.min_year + ", anunturi de max " + c.car.max_listing_age_days + " zile");
+  if (kinds.has("scooter")) parts.push("Scutere: pana la " + fmt(c.scooter.max_price_eur) + " €, autonomie peste " + c.scooter.min_range_km + " km, din " + c.scooter.min_year + ", anunturi de max " + c.scooter.max_listing_age_days + " zile");
+  $("sub").textContent = parts.join(" · ") + ". Ruleaza " + (c.run_every_hours ? "din " + c.run_every_hours + " in " + c.run_every_hours + " ore" : "la " + c.run_times.join(", ")) + ".";
   $("run").disabled = r.running;
   $("run").textContent = r.running ? "Se cauta..." : "Cauta acum";
-  if (!run) { $("deals").innerHTML = '<p class="muted">Nicio rulare inca. Apasa „Cauta acum”.</p>'; $("stats").textContent = ""; return; }
-  $("deals").innerHTML = run.deals.length ? run.deals.map(dealHtml).join("") : '<p>Nicio oferta care sa respecte filtrele la ultima rulare.</p>';
+  lastRun = run;
+  drawDeals();
+  if (!run) { $("stats").textContent = ""; return; }
   const when = new Date(run.iso).toLocaleString("ro-RO");
   const errs = run.searches.filter(s => s.error).map(s => s.name + ": " + s.error);
   const rej = Object.entries(run.rejected || {}).map(([k, v]) => v + "× " + k).join("; ");
@@ -85,6 +158,138 @@ async function load() {
     (r.error ? '<br><span class="flags">Eroare: ' + esc(r.error) + "</span>" : "") +
     (run.deals.some(d => d.range_source && d.range_source !== "anunt") ? "<br>* autonomie estimata din model, nu din anunt." : "");
 }
+
+document.querySelectorAll("#kindfilter button").forEach(b => b.onclick = () => { dealFilter = b.dataset.k; drawDeals(); });
+
+// ---- setari ----------------------------------------------------------------------------------------
+const csv = s => s.split(",").map(x => x.trim()).filter(Boolean);
+const PRESETS = [
+  { label: "OLX masini electrice", kind: "car", name: "OLX masini electrice", url: "https://www.olx.ro/auto-masini-moto-ambarcatiuni/autoturisme/q-masina-electrica/?search%5Border%5D=created_at%3Adesc" },
+  { label: "OLX scutere electrice", kind: "scooter", name: "OLX scutere electrice", url: "https://www.olx.ro/oferte/q-scuter-electric/?search%5Border%5D=created_at%3Adesc" },
+  { label: "Publi24 scutere electrice", kind: "scooter", name: "Publi24 scutere electrice", url: "https://www.publi24.ro/anunturi/auto-moto/?q=scuter+electric" },
+  { label: "AutoScout24 electrice", kind: "car", name: "AutoScout24 electrice", url: "https://www.autoscout24.ro/lst/ot_vehicul-second-hand/ft_electric" },
+];
+let state = { tab: "car", known: { car: [], scooter: [] }, v: {}, brands: { car: new Set(), scooter: new Set() } };
+
+const FIELDS = {
+  car:     { brands: "brands", price: "max_price_eur", range: "min_range_km", year: "min_year", age: "max_listing_age_days", km: "max_km", inc: "include_keywords", exc: "exclude_keywords" },
+  scooter: { brands: "scooter_brands", price: "scooter_max_price_eur", range: "scooter_min_range_km", year: "scooter_min_year", age: "scooter_max_listing_age_days", km: "scooter_max_km", inc: "scooter_include_keywords", exc: "scooter_exclude_keywords" },
+};
+
+function srcRow(s) {
+  const row = document.createElement("div");
+  row.className = "src";
+  row.innerHTML = '<select class="kind"><option value="car">Masina</option><option value="scooter">Scuter</option></select>' +
+    '<input type="text" class="name" placeholder="Nume (optional)">' +
+    '<input type="text" class="grow url" placeholder="Link de cautare (https://...)">' +
+    '<button class="alt small rm" title="Sterge sursa">✕</button>';
+  row.querySelector(".kind").value = s.kind || "car";
+  row.querySelector(".name").value = s.name || "";
+  row.querySelector(".url").value = s.url || "";
+  row.querySelector(".rm").onclick = () => row.remove();
+  $("sources").appendChild(row);
+}
+function readSources() {
+  return [...document.querySelectorAll("#sources .src")].map(r => ({
+    kind: r.querySelector(".kind").value, name: r.querySelector(".name").value.trim(), url: r.querySelector(".url").value.trim(),
+  })).filter(s => s.url);
+}
+
+function drawPanel() {
+  const k = state.tab, f = FIELDS[k], v = state.v;
+  const on = state.brands[k];
+  const known = [...state.known[k]];
+  on.forEach(b => { if (!known.some(x => x.toLowerCase() === b.toLowerCase())) known.push(b); });
+  $("panel").innerHTML =
+    '<label class="lbl">Marci care te intereseaza <span class="muted">(nimic bifat = toate)</span></label><div class="chips" id="chips"></div>' +
+    '<div class="bar"><input type="text" id="brand-extra" class="grow" placeholder="Alta marca (separate prin virgula)"></div>' +
+    '<div class="grid">' +
+    '<label>Pret maxim (€)<input type="number" id="f-price" min="200" step="100"></label>' +
+    '<label>Autonomie minima (km)<input type="number" id="f-range" min="0" step="5"></label>' +
+    '<label>An minim<input type="number" id="f-year" min="2000" max="2100"></label>' +
+    '<label>Vechime anunt (zile)<input type="number" id="f-age" min="0.1" step="0.5"></label>' +
+    '<label>Km maxim (0 = fara limita)<input type="number" id="f-km" min="0" step="500"></label></div>' +
+    '<label class="lbl">Cuvinte care trebuie sa apara <span class="muted">(virgula; gol = oricare)</span></label><input type="text" id="f-inc" class="wide">' +
+    '<label class="lbl">Cuvinte excluse</label><input type="text" id="f-exc" class="wide">';
+  $("f-price").value = v[f.price]; $("f-range").value = v[f.range]; $("f-year").value = v[f.year];
+  $("f-age").value = v[f.age]; $("f-km").value = v[f.km]; $("f-inc").value = v[f.inc].join(", "); $("f-exc").value = v[f.exc].join(", ");
+  known.forEach(b => {
+    const isOn = [...on].some(x => x.toLowerCase() === b.toLowerCase());
+    const el = document.createElement("button");
+    el.type = "button"; el.className = "chip" + (isOn ? " on" : ""); el.textContent = b;
+    el.onclick = () => { collectPanel(); const hit = [...on].find(x => x.toLowerCase() === b.toLowerCase()); hit ? on.delete(hit) : on.add(b); drawPanel(); };
+    $("chips").appendChild(el);
+  });
+}
+// citeste campurile vizibile in starea locala (inainte de schimbarea tab-ului / redesenare)
+function collectPanel() {
+  if (!$("f-price")) return;
+  const f = FIELDS[state.tab], v = state.v;
+  extraBrands();
+  v[f.price] = $("f-price").value; v[f.range] = $("f-range").value; v[f.year] = $("f-year").value;
+  v[f.age] = $("f-age").value; v[f.km] = $("f-km").value; v[f.inc] = csv($("f-inc").value); v[f.exc] = csv($("f-exc").value);
+}
+function extraBrands() {
+  const el = $("brand-extra"); if (!el) return;
+  csv(el.value).forEach(b => state.brands[state.tab].add(b)); el.value = "";
+}
+
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  collectPanel(); state.tab = t.dataset.tab;
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  drawPanel();
+});
+
+function fillSettings(s) {
+  state.v = JSON.parse(JSON.stringify(s));
+  state.brands = { car: new Set(s.brands), scooter: new Set(s.scooter_brands) };
+  $("sources").innerHTML = ""; s.searches.forEach(srcRow);
+  $("s-times").value = s.run_times.join(", ");
+  $("s-every").value = s.run_every_hours; $("s-notify").value = s.notify_service; $("s-onlynew").checked = s.notify_only_new;
+  drawPanel();
+}
+async function loadSettings() {
+  const r = await (await fetch("api/settings")).json();
+  state.known = { car: r.known_brands, scooter: r.known_scooter_brands };
+  fillSettings(r.settings);
+}
+
+PRESETS.forEach(p => {
+  const b = document.createElement("button");
+  b.className = "alt small"; b.textContent = "+ " + p.label; b.style.marginRight = "4px";
+  b.onclick = () => srcRow({ kind: p.kind, name: p.name, url: p.url });
+  $("presets").appendChild(b);
+});
+$("add-src").onclick = () => srcRow({ kind: "car" });
+
+$("save").onclick = async () => {
+  collectPanel();
+  const v = state.v;
+  const body = {
+    searches: readSources(), run_times: csv($("s-times").value), run_every_hours: $("s-every").value,
+    notify_service: $("s-notify").value.trim(), notify_only_new: $("s-onlynew").checked,
+    brands: [...state.brands.car], scooter_brands: [...state.brands.scooter],
+  };
+  ["max_price_eur", "min_range_km", "min_year", "max_listing_age_days", "max_km",
+   "scooter_max_price_eur", "scooter_min_range_km", "scooter_min_year", "scooter_max_listing_age_days", "scooter_max_km"].forEach(k => body[k] = v[k]);
+  ["include_keywords", "exclude_keywords", "scooter_include_keywords", "scooter_exclude_keywords"].forEach(k => body[k] = v[k]);
+  const res = await fetch("api/settings", { method: "POST", body: JSON.stringify(body) });
+  const r = await res.json();
+  $("save-msg").textContent = res.ok ? "Salvat. Apasa „Cauta acum” ca sa vezi efectul." : (r.error || "Eroare");
+  if (res.ok) { fillSettings(r.settings); load(); }
+};
+$("reset").onclick = async () => {
+  if (!confirm("Stergi setarile din panou si folosesti din nou configurarea add-on-ului?")) return;
+  const r = await (await fetch("api/settings/reset", { method: "POST" })).json();
+  fillSettings(r.settings); $("save-msg").textContent = "Revenit la configurarea add-on-ului."; load();
+};
+
+$("notify-test").onclick = async () => {
+  $("notify-msg").textContent = "Se trimite...";
+  const res = await fetch("api/notify_test", { method: "POST", body: "{}" });
+  const r = await res.json();
+  $("notify-msg").textContent = r.ok ? "Trimis. Ar trebui sa apara pe telefon in cateva secunde." : (r.error || "Eroare");
+};
 
 $("reload").onclick = load;
 $("run").onclick = async () => {
@@ -97,7 +302,7 @@ $("dbg").onclick = async () => {
   const r = await fetch("api/debug", { method: "POST", body: JSON.stringify({ url: $("dbg-url").value }) });
   out.textContent = JSON.stringify(await r.json(), null, 2);
 };
-load();
+load(); loadSettings();
 </script>
 </body>
 </html>

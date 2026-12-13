@@ -176,6 +176,315 @@ class ModelKeyTests(unittest.TestCase):
         self.assertEqual(model_key("Marca Rara Xyz Ceva"), "marca rara")
 
 
+class BrandTests(unittest.TestCase):
+    def test_matches_brand(self):
+        from app.filters import matches_brand
+        self.assertTrue(matches_brand("MG4 Luxury", ["mg"]))
+        self.assertTrue(matches_brand("MG ZS Comfort", ["mg"]))
+        self.assertFalse(matches_brand("Smart EQ fortwo", ["mg"]))        # 'mg' nu apare la inceput de cuvant
+        self.assertTrue(matches_brand("VW ID.4 Pro", ["volkswagen"]))     # alias
+        self.assertTrue(matches_brand("Volkswagen ID.3", ["vw"]))
+        self.assertTrue(matches_brand("Lynk & Co 01", ["lynk & co"]))
+        self.assertFalse(matches_brand("Tesla Model 3", ["byd", "mg"]))
+
+    def test_brand_filter_in_evaluate(self):
+        cfg = load_settings({"searches": [], "brands": ["BYD", "Tesla"]})
+        self.assertEqual(cfg.brands, ["byd", "tesla"])
+        ok = Listing(site="A", id="1", url="u", title="BYD Atto 3", price=18000.0, year=2025, km=1000,
+                     created_at=NOW - timedelta(days=1), text="BYD Atto 3")
+        bad = Listing(site="A", id="2", url="u2", title="MG4 Luxury", price=18000.0, year=2025, km=1000,
+                      created_at=NOW - timedelta(days=1), text="MG4 Luxury")
+        self.assertTrue(evaluate(ok, cfg, None, NOW)["ok"])
+        ev = evaluate(bad, cfg, None, NOW)
+        self.assertFalse(ev["ok"])
+        self.assertIn("marca nu e in lista ta", ev["reasons"])
+
+
+class UiSettingsTests(unittest.TestCase):
+    def test_sanitize(self):
+        from app.config import sanitize_ui
+        out = sanitize_ui({
+            "brands": ["BYD", " mg ", ""], "max_price_eur": "18000", "min_range_km": "320", "run_times": ["8:00", "18:30", "xx"],
+            "searches": [{"name": "", "url": "https://www.autovit.ro/x"}], "evil": "ignored", "max_listing_age_days": "2.5",
+        })
+        self.assertEqual(out["brands"], ["BYD", "mg"])
+        self.assertEqual((out["max_price_eur"], out["min_range_km"], out["max_listing_age_days"]), (18000, 320, 2.5))
+        self.assertEqual(out["run_times"], ["08:00", "18:30"])
+        self.assertEqual(out["searches"], [{"name": "www.autovit.ro", "url": "https://www.autovit.ro/x", "kind": "car"}])
+        self.assertNotIn("evil", out)
+
+    def test_sanitize_errors(self):
+        from app.config import sanitize_ui
+        for bad in ({"max_price_eur": "abc"}, {"max_price_eur": 5}, {"run_times": ["xx"]}, {"searches": ["ftp://x"]}):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError):
+                    sanitize_ui(bad)
+
+    def test_ui_overrides_options_and_reset(self):
+        import os
+        import tempfile
+        from app.config import apply_in_place, clear_ui, write_ui, load_settings as load
+        with tempfile.TemporaryDirectory() as d:
+            opts = os.path.join(d, "options.json")
+            with open(opts, "w") as fh:
+                json.dump({"max_price_eur": 20000, "brands": [], "searches": []}, fh)
+            old = dict(os.environ)
+            os.environ.update({"DATA_DIR": d, "OPTIONS_PATH": opts})
+            try:
+                shared = load()
+                self.assertEqual((shared.max_price_eur, shared.brands), (20000, []))
+                write_ui(d, {"max_price_eur": 17000, "brands": ["BYD"]})
+                apply_in_place(shared, load())
+                self.assertEqual((shared.max_price_eur, shared.brands), (17000, ["byd"]))
+                clear_ui(d)
+                apply_in_place(shared, load())
+                self.assertEqual((shared.max_price_eur, shared.brands), (20000, []))
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+
+    def test_http_roundtrip(self):
+        import os
+        import tempfile
+        import threading
+        import urllib.request
+        from app.pipeline import Runner
+        from app.server import serve
+        with tempfile.TemporaryDirectory() as d:
+            opts = os.path.join(d, "options.json")
+            with open(opts, "w") as fh:
+                json.dump({"searches": []}, fh)
+            old = dict(os.environ)
+            os.environ.update({"DATA_DIR": d, "OPTIONS_PATH": opts})
+            try:
+                s = load_settings()
+                s.port = 0
+                st = Store(":memory:")
+                httpd = serve(Runner(s, st), st, s)
+                port = httpd.server_address[1]
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+                def call(path, body=None):
+                    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(),
+                                                 method="GET" if body is None else "POST")
+                    try:
+                        with urllib.request.urlopen(req) as r:
+                            return r.status, json.loads(r.read())
+                    except urllib.error.HTTPError as e:
+                        return e.code, json.loads(e.read())
+
+                code, data = call("/api/settings")
+                self.assertEqual(code, 200)
+                self.assertIn("BYD", data["known_brands"])
+                code, data = call("/api/settings", {"brands": ["BYD", "MG"], "max_price_eur": 18000})
+                self.assertEqual(code, 200)
+                self.assertEqual(s.brands, ["byd", "mg"])        # obiectul partajat s-a actualizat imediat
+                self.assertEqual(s.max_price_eur, 18000)
+                self.assertTrue(os.path.exists(os.path.join(d, "ui_settings.json")))
+                code, data = call("/api/settings", {"max_price_eur": "abc"})
+                self.assertEqual(code, 400)
+                code, data = call("/api/settings/reset", {})
+                self.assertEqual((code, s.brands, s.max_price_eur), (200, [], 20000.0))
+                httpd.shutdown()
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+
+
+OLX_HTML = """
+<html><body>
+<div data-cy="l-card"><a href="/d/oferta/niu-nqi-gt-ID1.html"><h6>Scuter electric Niu NQi GT 2024</h6></a>
+  <p>2.490 €</p><p>Bucuresti, Sectorul 3 - Azi la 10:20</p><span>2024 - 1.850 km</span></div>
+<div data-cy="l-card"><a href="/d/oferta/yadea-ID2.html"><h6>Scuter Yadea autonomie 80 km</h6></a>
+  <p>1 900 €</p><p>Cluj-Napoca - Reactualizat la 10 decembrie 2026</p><span>2023 - 5.200 km</span></div>
+<div data-cy="l-card"><a href="/d/oferta/trotineta-ID3.html"><h6>Trotineta electrica Xiaomi</h6></a>
+  <p>350 €</p><p>Iasi - Ieri la 18:00</p><span>2024</span></div>
+<div data-cy="l-card"><a href="/d/oferta/niu-vechi-ID4.html"><h6>Scuter electric Niu MQi</h6></a>
+  <p>1.200 €</p><p>Timisoara - 02 octombrie 2026</p><span>2022</span></div>
+</body></html>
+"""
+
+
+class ScooterTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_settings({"searches": [{"name": "s", "url": "https://www.olx.ro/oferte/q-scuter-electric/", "kind": "scooter"}]})
+
+    def test_kinds_and_defaults(self):
+        self.assertEqual(self.cfg.searches[0].kind, "scooter")
+        car, sc = self.cfg.profile_for("car"), self.cfg.profile_for("scooter")
+        self.assertEqual((car.max_price_eur, car.min_range_km), (20000, 300))
+        self.assertEqual((sc.max_price_eur, sc.min_range_km), (3000, 50))
+        self.assertIn("trotineta", sc.exclude_keywords)
+        self.assertEqual(load_settings({"searches": [{"url": "https://x.ro", "kind": "scuter"}]}).searches[0].kind, "scooter")
+        self.assertEqual(load_settings({"searches": [{"url": "https://x.ro", "kind": "???"}]}).searches[0].kind, "car")
+
+    def test_scooter_ranges(self):
+        self.assertEqual(parse_range("Scuter autonomie 80 km", "scooter"), 80)
+        self.assertIsNone(parse_range("Scuter 5000 km rulaj", "scooter"))
+        self.assertEqual(resolve_range("Niu NQi GT", "Niu NQi GT", None, "scooter"), (60, "estimare model"))
+        self.assertEqual(resolve_range("Dacia Spring", "Dacia Spring", None, "scooter"), (None, ""))  # tabel diferit
+        self.assertEqual(resolve_range("BMW CE 04", "", {"ce 04": 120}, "scooter"), (120, "estimare model"))
+
+    def test_scooter_uses_own_profile(self):
+        l = Listing(site="OLX", id="1", url="u", title="Scuter electric Niu NQi GT", price=2490.0, year=2024, km=1850,
+                    created_at=NOW - timedelta(days=1), text="Scuter electric Niu NQi GT", kind="scooter")
+        self.assertTrue(evaluate(l, self.cfg, None, NOW)["ok"])
+        l.price = 3500.0  # peste bugetul de scutere (3000), dar sub cel de masini (20000)
+        self.assertFalse(evaluate(l, self.cfg, None, NOW)["ok"])
+        l.kind = "car"
+        self.assertTrue(evaluate(l, self.cfg, None, NOW)["ok"])
+        l.kind, l.price = "scooter", 2490.0
+        l.created_at = NOW - timedelta(days=5)  # limita de vechime e per profil; aici ambele au 4 zile
+        self.assertFalse(evaluate(l, self.cfg, None, NOW)["ok"])
+        self.cfg.scooter_max_listing_age_days = 10
+        self.assertTrue(evaluate(l, self.cfg, None, NOW)["ok"])
+
+    def test_html_cards_parser(self):
+        items, diag = parse_listings(OLX_HTML, "https://www.olx.ro/oferte/q-scuter-electric/", NOW)
+        self.assertEqual(diag["mode"], "html")
+        by = {i.title: i for i in items}
+        self.assertEqual(len(items), 4)
+        niu = by["Scuter electric Niu NQi GT 2024"]
+        self.assertEqual((niu.price, niu.currency, niu.year, niu.km, niu.site), (2490.0, "EUR", 2024, 1850, "OLX"))
+        self.assertEqual(niu.url, "https://www.olx.ro/d/oferta/niu-nqi-gt-ID1.html")
+        self.assertAlmostEqual((NOW - niu.created_at).total_seconds(), 0, delta=1)           # "Azi"
+        y = by["Scuter Yadea autonomie 80 km"]
+        self.assertIsNone(y.created_at)                                                       # "Reactualizat" se ignora
+        self.assertEqual(y.year, 2023)                                                        # nu 2026 din data reactualizarii
+        self.assertEqual(y.km, 5200)                                                          # 80 km e autonomie, nu rulaj
+        self.assertEqual((by["Trotineta electrica Xiaomi"].created_at - (NOW - timedelta(days=1))).total_seconds(), 0)
+        self.assertEqual(by["Scuter electric Niu MQi"].created_at.date().isoformat(), "2026-10-02")
+
+    def test_pipeline_scooter_end_to_end(self):
+        cfg = self.cfg
+        run = run_all(cfg, Store(":memory:"), lambda url: OLX_HTML, NOW, pause=0)
+        titles = sorted(d["title"] for d in run["deals"])
+        # Niu NQi (azi, ok) si Yadea (data necunoscuta -> prima vedere = acum, autonomie 80 din anunt).
+        # Trotineta e exclusa de cuvant cheie, Niu MQi e prea vechi (octombrie).
+        self.assertEqual(titles, ["Scuter Yadea autonomie 80 km", "Scuter electric Niu NQi GT 2024"])
+        self.assertTrue(all(d["kind"] == "scooter" for d in run["deals"]))
+        self.assertEqual(run["searches"][0]["mode"], "html")
+        title, msg = build_message(run, 5)
+        self.assertIn("Scutere electrice", title)
+        self.assertIn("[scuter]", msg)
+
+    def test_mixed_kinds_scored_separately(self):
+        deals = [
+            {"title": "Niu NQi GT", "kind": "scooter", "price_eur": 2000, "range_km": 60, "km": 1000, "is_new": False, "price_drop": 0},
+            {"title": "Niu NQi Sport", "kind": "scooter", "price_eur": 1500, "range_km": 60, "km": 1000, "is_new": False, "price_drop": 0},
+            {"title": "Niu NQi X", "kind": "scooter", "price_eur": 1800, "range_km": 60, "km": 1000, "is_new": False, "price_drop": 0},
+            {"title": "Tesla Model 3", "kind": "car", "price_eur": 19000, "range_km": 420, "km": 8000, "is_new": False, "price_drop": 0},
+        ]
+        score_deals(deals, self.cfg)
+        self.assertEqual(deals[0]["title"], "Niu NQi Sport")
+        self.assertIsNone(next(d for d in deals if d["kind"] == "car")["below_market_pct"])  # nu se compara cu scuterele
+
+    def test_sanitize_scooter_fields(self):
+        from app.config import sanitize_ui
+        out = sanitize_ui({"scooter_max_price_eur": "2500", "scooter_brands": "Niu, Yadea", "searches": [{"url": "https://x.ro/a", "kind": "scooter"}]})
+        self.assertEqual((out["scooter_max_price_eur"], out["scooter_brands"]), (2500, ["Niu", "Yadea"]))
+        self.assertEqual(out["searches"][0]["kind"], "scooter")
+        with self.assertRaises(ValueError):
+            sanitize_ui({"scooter_max_price_eur": "50"})
+
+
+class NotifyTests(unittest.TestCase):
+    """Notificare doar pentru ce nu s-a trimis inca; ora la ora, fara spam."""
+
+    def setUp(self):
+        from unittest import mock
+        from app import ha
+        from app.pipeline import Runner
+        self.cfg = load_settings({
+            "searches": [{"name": "A", "url": "https://www.autovit.ro/autoturisme?x=1", "kind": "car"}],
+            "notify_service": "notify.mobile_app_telefon", "max_pages_per_search": 1, "run_every_hours": 1,
+        })
+        self.store = Store(":memory:")
+        self.sent = []
+        self.ok = True
+        self.pages = {"html": autovit_html([autovit_node(1, "BYD Dolphin 156 CP", 19500, 2025, 3200, 1)])}
+
+        def fake_notify(service, title, message, url=None, tag=None):
+            self.sent.append((service, title, message, url, tag))
+            return self.ok
+
+        self.patches = [mock.patch.object(ha, "notify", fake_notify), mock.patch.object(ha, "set_state", lambda *a, **k: None),
+                        mock.patch.object(ha, "fire_event", lambda *a, **k: None)]
+        for p in self.patches:
+            p.start()
+        self.runner = Runner(self.cfg, self.store)
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def cycle(self, hours):
+        run = run_all(self.cfg, self.store, lambda url: self.pages["html"], NOW + timedelta(hours=hours), pause=0)
+        self.runner.publish(run)
+        return run
+
+    def test_hourly_times(self):
+        self.assertEqual(len(self.cfg.run_times), 24)
+        self.assertEqual(self.cfg.run_times[:3], ["00:00", "01:00", "02:00"])
+        self.assertEqual(load_settings({"run_every_hours": 6, "searches": []}).run_times, ["00:00", "06:00", "12:00", "18:00"])
+        self.assertEqual(load_settings({"run_every_hours": 0, "run_times": ["09:15"], "searches": []}).run_times, ["09:15"])
+
+    def test_notifies_only_once_per_listing(self):
+        self.cycle(0)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("1 oferta noua", self.sent[0][1])
+        self.assertEqual(self.sent[0][4], "car_deals")
+        self.cycle(1)
+        self.cycle(2)
+        self.assertEqual(len(self.sent), 1)                       # aceleasi anunturi: nicio notificare noua
+
+    def test_new_listing_triggers_second_notification(self):
+        self.cycle(0)
+        self.pages["html"] = autovit_html([
+            autovit_node(1, "BYD Dolphin 156 CP", 19500, 2025, 3200, 1),
+            autovit_node(2, "Peugeot e-208 GT", 17900, 2024, 8000, 0.1),
+        ])
+        self.cycle(1)
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("e-208", self.sent[1][2])
+        self.assertNotIn("Dolphin", self.sent[1][2])              # doar ce e nou
+
+    def test_price_drop_renotifies(self):
+        self.cycle(0)
+        self.pages["html"] = autovit_html([autovit_node(1, "BYD Dolphin 156 CP", 18200, 2025, 3200, 1)])
+        self.cycle(1)
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("pret scazut", self.sent[1][2])
+
+    def test_failed_send_is_retried_next_hour(self):
+        self.ok = False
+        self.cycle(0)
+        self.ok = True
+        self.cycle(1)
+        self.assertEqual(len(self.sent), 2)                       # prima a esuat, deci nu a fost marcata
+
+    def test_no_notification_when_nothing_matches(self):
+        self.pages["html"] = autovit_html([autovit_node(9, "Tesla Model 3", 40000, 2025, 100, 1)])
+        self.cycle(0)
+        self.assertEqual(self.sent, [])
+
+    def test_all_mode_repeats(self):
+        self.cfg.notify_only_new = False
+        self.cycle(0)
+        self.cycle(1)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_notify_service_validation(self):
+        from app.config import sanitize_ui
+        self.assertEqual(sanitize_ui({"notify_service": " notify.mobile_app_pixel_8 "})["notify_service"], "notify.mobile_app_pixel_8")
+        self.assertEqual(sanitize_ui({"notify_service": ""})["notify_service"], "")
+        with self.assertRaises(ValueError):
+            sanitize_ui({"notify_service": "light.turn_on"})
+        self.assertEqual(sanitize_ui({"run_every_hours": "2"})["run_every_hours"], 2)
+        with self.assertRaises(ValueError):
+            sanitize_ui({"run_every_hours": "30"})
+
+
 class SchedulerTests(unittest.TestCase):
     def test_slots(self):
         t = datetime(2026, 12, 12, 9, 30)

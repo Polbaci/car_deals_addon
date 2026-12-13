@@ -45,12 +45,17 @@ def fire_event(name: str, data: dict) -> None:
     _request("POST", f"/events/{name}", data)
 
 
-def notify(service: str, title: str, message: str, url: str | None = None) -> bool:
+def notify(service: str, title: str, message: str, url: str | None = None, tag: str | None = None) -> bool:
     domain, _, name = service.partition(".")
     if domain != "notify" or not name:
         log.warning("notify_service invalid ('%s'): foloseste forma notify.mobile_app_telefonul_tau", service)
         return False
-    data = {"title": title, "message": message}
+    extra: dict = {}
     if url:
-        data["data"] = {"url": url, "clickAction": url}
+        extra.update({"url": url, "clickAction": url})
+    if tag:
+        extra["tag"] = tag  # o notificare noua o inlocuieste pe cea veche cu acelasi tag, nu se aduna
+    data: dict = {"title": title, "message": message}
+    if extra:
+        data["data"] = extra
     return _request("POST", f"/services/notify/{name}", data) is not None

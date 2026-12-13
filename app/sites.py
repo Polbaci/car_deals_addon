@@ -7,11 +7,12 @@ rezista la schimbari mici de structura.
 """
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _JSON_SCRIPT_RE = re.compile(
     r'<script[^>]*(?:id="__NEXT_DATA__"|type="application/(?:ld\+)?json")[^>]*>(.*?)</script>', re.S | re.I
@@ -27,6 +28,12 @@ _SITE_NAMES = {
     "autoscout24.de": "AutoScout24",
     "mobile.de": "mobile.de",
     "publi24.ro": "Publi24",
+    "lajumate.ro": "Lajumate",
+    "okazii.ro": "Okazii",
+    "kleinanzeigen.de": "Kleinanzeigen",
+    "motoscout24.de": "MotoScout24",
+    "autotrader.co.uk": "AutoTrader",
+    "autovit.ro": "Autovit",
 }
 
 
@@ -46,6 +53,7 @@ class Listing:
     range_km: int | None = None
     range_source: str = ""
     price_eur: float = 0.0
+    kind: str = "car"
 
     @property
     def key(self) -> str:
@@ -285,8 +293,106 @@ def dict_to_listing(d: dict, base_url: str) -> Listing | None:
     )
 
 
-def parse_listings(html: str, url: str) -> tuple[list[Listing], dict]:
-    """Returneaza (anunturi, info de diagnostic)."""
+# --- parser de rezerva pentru pagini HTML fara JSON incorporat --------------------------------------------
+
+_RO_MONTHS = {"ianuarie": 1, "februarie": 2, "martie": 3, "aprilie": 4, "mai": 5, "iunie": 6, "iulie": 7,
+              "august": 8, "septembrie": 9, "octombrie": 10, "noiembrie": 11, "decembrie": 12}
+_BLOCK_RES = [
+    re.compile(r'<article\b[^>]*>(.*?)</article>', re.S | re.I),
+    re.compile(r'<div[^>]*data-cy="l-card"[^>]*>(.*?)(?=<div[^>]*data-cy="l-card"|</body>|$)', re.S | re.I),
+    re.compile(r'<li\b[^>]*>(.*?)</li>', re.S | re.I),
+]
+_PRICE_AFTER = re.compile(r"(\d{1,3}(?:[.\s ]\d{3})+|\d{3,6})(?:[.,]\d{1,2})?\s*(€|eur\b|euro\b|lei\b|ron\b)", re.I)
+_PRICE_BEFORE = re.compile(r"(€|eur\b)\s*(\d{1,3}(?:[.\s ]\d{3})+|\d{3,6})", re.I)
+_KM_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.\s ]\d{3})+|\d{1,6})\s*km\b", re.I)
+_DATE_RE = re.compile(r"(?<!actualizat )(?<!actualizat la )\b(azi|ieri|(\d{1,2})\s+(" + "|".join(_RO_MONTHS) + r")(?:\s+(\d{4}))?)", re.I)
+
+
+_DATE_IN_TEXT = re.compile(r"\b\d{1,2}\s+(?:" + "|".join(_RO_MONTHS) + r")\s+\d{4}\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b", re.I)
+
+
+def _text(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def _html_date(text: str, now: datetime) -> datetime | None:
+    """Data de publicare din text romanesc ('Azi la 10:20', 'Ieri', '12 decembrie 2026'). 'Reactualizat ...' se ignora,
+    pentru ca nu e data crearii anuntului."""
+    for m in _DATE_RE.finditer(text):
+        if re.search(r"reactualizat[^.]{0,6}$", text[max(0, m.start() - 20):m.start()], re.I):
+            continue
+        word = m.group(1).casefold()
+        if word == "azi":
+            return now
+        if word == "ieri":
+            return now - timedelta(days=1)
+        month = _RO_MONTHS[m.group(3).casefold()]
+        year = int(m.group(4)) if m.group(4) else now.year
+        try:
+            dt = datetime(year, month, int(m.group(2)), 12, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        return dt - timedelta(days=365) if dt > now + timedelta(days=1) else dt
+    return None
+
+
+def _html_mileage(text: str) -> int | None:
+    for m in _KM_RE.finditer(text):
+        around = text[max(0, m.start() - 18):m.end() + 14].casefold()
+        if any(w in around for w in ("autonomi", "wltp", "range")):
+            continue  # numarul de km e autonomie, nu rulaj
+        val = _digits(m.group(1))
+        if val is not None:
+            return val
+    return None
+
+
+def _block_listing(block: str, base_url: str, now: datetime) -> Listing | None:
+    href = re.search(r'<a\b[^>]*\bhref="([^"#]+)"', block, re.I)
+    if not href:
+        return None
+    text = _text(block)
+    price = cur = None
+    m = _PRICE_AFTER.search(text)
+    if m:
+        price, cur = parse_amount(m.group(1)), guess_currency(m.group(2))
+    else:
+        m = _PRICE_BEFORE.search(text)
+        if m:
+            price, cur = parse_amount(m.group(2)), "EUR"
+    if not price or price <= 0:
+        return None
+    heading = re.search(r"<h[1-6][^>]*>(.*?)</h[1-6]>", block, re.S | re.I)
+    title = _text(heading.group(1)) if heading else None
+    if not title:
+        t = re.search(r'\btitle="([^"]{6,})"', block, re.I) or re.search(r'<a\b[^>]*>([^<]{6,})</a>', block, re.I)
+        title = html_lib.unescape(t.group(1)).strip() if t else None
+    if not title:
+        return None
+    full_url = urllib.parse.urljoin(base_url, html_lib.unescape(href.group(1)))
+    # anul vehiculului: ignoram datele calendaristice din text ("10 decembrie 2026" e data anuntului, nu anul masinii)
+    year = _year(_DATE_IN_TEXT.sub(" ", text))
+    return Listing(
+        site=site_name(full_url), id=full_url, url=full_url, title=title[:140], price=price, currency=cur or "EUR",
+        year=year, km=_html_mileage(text), created_at=_html_date(text, now), text=text[:600],
+    )
+
+
+def parse_html_cards(html: str, url: str, now: datetime) -> list[Listing]:
+    found: dict[str, Listing] = {}
+    for rx in _BLOCK_RES:
+        for m in rx.finditer(html):
+            lst = _block_listing(m.group(1), url, now)
+            if lst:
+                found.setdefault(lst.url.split("?")[0], lst)
+        if found:  # primul tipar de blocuri care da rezultate e cel bun
+            break
+    return list(found.values())
+
+
+def parse_listings(html: str, url: str, now: datetime | None = None) -> tuple[list[Listing], dict]:
+    """Returneaza (anunturi, info de diagnostic). Intai JSON-ul incorporat, apoi (daca nu da nimic) cardurile HTML."""
+    now = now or datetime.now(timezone.utc)
     blobs = extract_blobs(html)
     found: dict[str, Listing] = {}
     for blob in blobs:
@@ -294,5 +400,10 @@ def parse_listings(html: str, url: str) -> tuple[list[Listing], dict]:
             lst = dict_to_listing(d, url)
             if lst:
                 found.setdefault(lst.url.split("?")[0], lst)
-    info = {"bytes": len(html), "json_blobs": len(blobs), "listings": len(found)}
+    mode = "json"
+    if not found:
+        for lst in parse_html_cards(html, url, now):
+            found.setdefault(lst.url.split("?")[0], lst)
+        mode = "html" if found else ""
+    info = {"bytes": len(html), "json_blobs": len(blobs), "listings": len(found), "mode": mode}
     return list(found.values()), info

@@ -1,8 +1,8 @@
 name: Car Deals (masini electrice)
-version: "0.1.0"
+version: "0.4.0"
 slug: car_deals
-description: Cauta anunturi de masini electrice pe site-urile alese de tine si iti trimite zilnic un raport cu ofertele bune
-url: https://github.com/Polbaci/car_deals_addon
+description: Cauta anunturi de masini si scutere electrice pe site-urile alese de tine si te anunta pe telefon cand apar oferte noi
+url: https://github.com/Polbaci/fulfilo-ha
 arch:
   - aarch64
   - amd64
@@ -17,10 +17,13 @@ panel_title: Oferte masini
 options:
   run_times:
     - "08:00"
+  run_every_hours: 1
   run_on_start: false
   searches:
     - name: "Autovit electrice"
+      kind: car
       url: "https://www.autovit.ro/autoturisme?search%5Bfilter_enum_fuel_type%5D%5B0%5D=electric&search%5Bfilter_float_price%3Ato%5D=20000&search%5Bfilter_float_year%3Afrom%5D=2024&search%5Border%5D=created_at_first%3Adesc"
+  brands: []
   max_price_eur: 20000
   min_range_km: 300
   min_year: 2024
@@ -29,6 +32,13 @@ options:
   include_unknown_range: true
   max_pages_per_search: 3
   include_keywords: []
+  scooter_brands: []
+  scooter_max_price_eur: 3000
+  scooter_min_range_km: 50
+  scooter_min_year: 2022
+  scooter_max_listing_age_days: 4
+  scooter_max_km: 0
+  scooter_include_keywords: []
   exclude_keywords:
     - avariat
     - lovit
@@ -41,16 +51,21 @@ options:
   ron_per_eur: 5.0
   range_overrides: []
   notify_service: ""
+  notify_only_new: true
   notify_when_empty: false
   top_n_in_notification: 5
   log_level: info
 schema:
   run_times:
     - match(^([01]?\d|2[0-3]):[0-5]\d$)
+  run_every_hours: int(0,24)?
   run_on_start: bool
   searches:
     - name: str
+      kind: list(car|scooter)?
       url: str
+  brands:
+    - str
   max_price_eur: int(1000,200000)
   min_range_km: int(0,1000)
   min_year: int(2000,2100)
@@ -60,12 +75,22 @@ schema:
   max_pages_per_search: int(1,10)
   include_keywords:
     - str
+  scooter_brands:
+    - str
+  scooter_max_price_eur: int(200,100000)?
+  scooter_min_range_km: int(0,500)?
+  scooter_min_year: int(2000,2100)?
+  scooter_max_listing_age_days: float(0.1,365)?
+  scooter_max_km: int(0,300000)?
+  scooter_include_keywords:
+    - str
   exclude_keywords:
     - str
   ron_per_eur: float(1,20)
   range_overrides:
     - str
   notify_service: str?
+  notify_only_new: bool?
   notify_when_empty: bool
   top_n_in_notification: int(1,20)
   log_level: list(debug|info|warning|error)
